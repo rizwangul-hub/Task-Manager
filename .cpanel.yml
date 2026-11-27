@@ -1,0 +1,14 @@
+---
+deployment:
+  tasks:
+    # Deploy backend files
+    - export DEPLOYPATH=/home/leabridg/tasks-api.leabridgecycles.co.uk/
+    - /bin/cp -rf backend/* $DEPLOYPATH
+    - /bin/cp -f backend/package.json $DEPLOYPATH
+    - /bin/cp -f backend/package-lock.json $DEPLOYPATH 2>/dev/null || true
+    - mkdir -p $DEPLOYPATH/tmp
+    - touch $DEPLOYPATH/tmp/restart.txt
+    # Deploy frontend build
+    - export FRONTPATH=/home/leabridg/tasks.leabridgecycles.co.uk/
+    - /bin/cp -rf frontend/dist/* $FRONTPATH
+    - /bin/cp -f frontend/dist/.htaccess $FRONTPATH 2>/dev/null || true
