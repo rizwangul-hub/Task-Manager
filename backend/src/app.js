@@ -29,6 +29,8 @@ const isOriginAllowed = (origin) => {
   if (env.NODE_ENV !== 'production' && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) return true;
   // Allow all Vercel deployment URLs (*.vercel.app)
   if (/^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)*\.vercel\.app$/i.test(origin)) return true;
+  // Allow all leabridgecycles.co.uk subdomains (HAW.Company hosting)
+  if (/^https?:\/\/([a-z0-9-]+\.)?leabridgecycles\.co\.uk$/i.test(origin)) return true;
   return false;
 };
 
