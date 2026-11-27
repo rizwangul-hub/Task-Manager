@@ -1,11 +1,10 @@
 ---
 deployment:
   tasks:
-    # Copy backend files to app root (same as UK/Rota/Pak pattern)
-    - /bin/cp -rf backend/* ./
-    - /bin/cp -f backend/package.json ./
-    - mkdir -p tmp
-    - touch tmp/restart.txt
-    # Copy frontend dist to frontend domain
-    - /bin/cp -rf frontend/dist/* /home/leabridg/tasks.leabridgecycles.co.uk/
-    - /bin/cp -f frontend/dist/.htaccess /home/leabridg/tasks.leabridgecycles.co.uk/
+    - export BACKEND_PATH=/home/leabridg/tasks-api.leabridgecycles.co.uk
+    - export FRONTEND_PATH=/home/leabridg/tasks.leabridgecycles.co.uk
+    - /bin/cp -rf $BACKEND_PATH/backend/* $BACKEND_PATH/
+    - /bin/cp -rf $BACKEND_PATH/frontend/dist/* $FRONTEND_PATH/
+    - /bin/cp -f $BACKEND_PATH/frontend/dist/.htaccess $FRONTEND_PATH/
+    - /bin/mkdir -p $BACKEND_PATH/tmp
+    - /bin/touch $BACKEND_PATH/tmp/restart.txt
