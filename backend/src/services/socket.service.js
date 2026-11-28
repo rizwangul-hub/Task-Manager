@@ -26,7 +26,7 @@ export const socketService = {
           const allowed = env.NODE_ENV === 'production'
             ? env.FRONTEND_ORIGINS
             : [...env.FRONTEND_ORIGINS, 'http://127.0.0.1:5173', 'http://127.0.0.1:5174'];
-          if (allowed.includes(origin) || /^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)*\.vercel\.app$/i.test(origin)) {
+          if (allowed.includes(origin) || /^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)*\.vercel\.app$/i.test(origin) || /^https?:\/\/([a-z0-9-]+\.)?(leabridgecycles\.co\.uk|pixxtech\.com)$/i.test(origin)) {
             return callback(null, true);
           }
           return callback(null, false);
