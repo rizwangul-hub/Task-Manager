@@ -1,10 +1,13 @@
 ---
 deployment:
   tasks:
+    # The cPanel repository must live OUTSIDE the app and web folders, at
+    # /home/leabridg/repositories/Task-Manager. Tasks run from the repository root.
+    # Never copy .env, auth_info_baileys or node_modules: they exist only on the server.
     - export BACKEND_PATH=/home/leabridg/tasks-api.leabridgecycles.co.uk
     - export FRONTEND_PATH=/home/leabridg/tasks.leabridgecycles.co.uk
-    - /bin/cp -rf $BACKEND_PATH/backend/* $BACKEND_PATH/
-    - /bin/cp -rf $BACKEND_PATH/frontend/dist/* $FRONTEND_PATH/
-    - /bin/cp -f $BACKEND_PATH/frontend/dist/.htaccess $FRONTEND_PATH/
+    - /bin/cp -Rf backend/src $BACKEND_PATH/
+    - /bin/cp -f backend/loader.cjs backend/package.json backend/package-lock.json $BACKEND_PATH/
+    - /bin/cp -Rf frontend/dist/. $FRONTEND_PATH/
     - /bin/mkdir -p $BACKEND_PATH/tmp
     - /bin/touch $BACKEND_PATH/tmp/restart.txt
