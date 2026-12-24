@@ -29,6 +29,9 @@ const validateContactInput = (body, { partial = false } = {}) => {
   if (input.isActive !== undefined && typeof input.isActive !== 'boolean') {
     return { error: 'Contact status must be active or inactive.' };
   }
+  if (input.isBoss !== undefined && typeof input.isBoss !== 'boolean') {
+    return { error: 'Boss setting must be on or off.' };
+  }
   return { normalizedNumber };
 };
 
@@ -78,7 +81,7 @@ export const contactController = {
     try {
       const contact = await Contact.findById(req.params.id);
       if (!contact) return next(new AppError('Contact not found.', 404));
-      for (const field of ['fullName', 'email', 'jobTitle', 'notes', 'isActive']) {
+      for (const field of ['fullName', 'email', 'jobTitle', 'notes', 'isActive', 'isBoss']) {
         if (req.body[field] !== undefined) {
           contact[field] = typeof req.body[field] === 'string' ? req.body[field].trim() : req.body[field];
         }

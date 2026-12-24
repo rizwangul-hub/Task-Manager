@@ -9,6 +9,8 @@ import { emailService } from '../services/email.service.js';
 import { env } from '../config/env.js';
 import { socketService } from '../services/socket.service.js';
 import { taskAssignmentNotificationService } from '../services/taskAssignmentNotification.service.js';
+import { taskAssignmentEmailService } from '../services/taskAssignmentEmail.service.js';
+import { notifyAssignedContact } from '../services/assignmentNotifier.service.js';
 import { sendWhatsAppTaskNotification } from '../services/whatsappService.js';
 import { buildCsvString } from '../utils/csv.js';
 import { AppError } from '../middleware/errorHandler.js';
@@ -199,13 +201,17 @@ export const taskController = {
         }
       }
 
-      const whatsappNotifications = await taskAssignmentNotificationService.getForTask(task._id);
+      const [whatsappNotifications, emailNotifications] = await Promise.all([
+        taskAssignmentNotificationService.getForTask(task._id),
+        taskAssignmentEmailService.getForTask(task._id)
+      ]);
       res.status(200).json({
         status: 'success',
         data: {
           task: {
             ...task.toJSON(),
-            whatsappNotifications: whatsappNotifications.map((entry) => entry.toJSON())
+            whatsappNotifications: whatsappNotifications.map((entry) => entry.toJSON()),
+            emailNotifications: emailNotifications.map((entry) => entry.toJSON())
           }
         }
       });
@@ -231,11 +237,31 @@ export const taskController = {
           return next(new AppError('Access denied: You are not authorized to view this task.', 403));
         }
       }
-      const notifications = await taskAssignmentNotificationService.getForTask(task._id);
+      const [notifications, emailNotifications] = await Promise.all([
+        taskAssignmentNotificationService.getForTask(task._id),
+        taskAssignmentEmailService.getForTask(task._id)
+      ]);
       res.status(200).json({
         status: 'success',
-        data: { notifications: notifications.map((item) => item.toJSON()) }
+        data: {
+          notifications: notifications.map((item) => item.toJSON()),
+          emailNotifications: emailNotifications.map((item) => item.toJSON())
+        }
       });
+    } catch (error) {
+      next(error);
+    }
+  },
+
+  retryEmailNotification: async (req, res, next) => {
+    const { id, notificationId } = req.params;
+    if (!mongoose.isValidObjectId(id) || !mongoose.isValidObjectId(notificationId)) {
+      return next(new AppError('Invalid task or notification ID.', 400));
+    }
+    try {
+      const notification = await taskAssignmentEmailService.retry(id, notificationId);
+      if (!notification) return next(new AppError('No failed email was found to retry.', 404));
+      res.status(200).json({ status: 'success', data: { notification: notification.toJSON() } });
     } catch (error) {
       next(error);
     }
@@ -382,7 +408,7 @@ export const taskController = {
         if (existing) {
           const notifications = await taskAssignmentNotificationService.getForTask(existing._id);
           if (existing.assignedContact) {
-            await taskAssignmentNotificationService.enqueue(existing, existing.assignedContact);
+            await notifyAssignedContact(existing, existing.assignedContact);
           }
           return res.status(200).json({
             status: 'success',
@@ -428,7 +454,7 @@ export const taskController = {
           const user = await User.findById(uid);
           if (user && user.isActive) {
             validatedAssigneeIds.push(user._id);
-            if (!project.members.some((member) => member.toString() === user._id.toString())) {
+            if (project && !project.members.some((member) => member.toString() === user._id.toString())) {
               project.members.push(user._id);
             }
           }
@@ -523,7 +549,7 @@ export const taskController = {
 
       if (assignedContact) {
         console.info(`[TASK_ASSIGNMENT] Queuing WhatsApp notification for contact ${assignedContact.fullName}.`);
-        await taskAssignmentNotificationService.enqueue(populated, assignedContact);
+        await notifyAssignedContact(populated, assignedContact);
       }
 
       res.status(201).json({
@@ -545,7 +571,7 @@ export const taskController = {
           if (existing) {
             const notifications = await taskAssignmentNotificationService.getForTask(existing._id);
             if (existing.assignedContact) {
-              await taskAssignmentNotificationService.enqueue(existing, existing.assignedContact);
+              await notifyAssignedContact(existing, existing.assignedContact);
             }
             return res.status(200).json({
               status: 'success',
@@ -654,7 +680,7 @@ export const taskController = {
         if (task.status !== prevStatus) {
           await TaskEvent.logEvent({
             task: task._id,
-            project: task.project._id || task.project,
+            project: task.project?._id || task.project,
             user: req.user._id,
             action: TASK_EVENT_ACTIONS.STATUS_CHANGED,
             details: { previousValue: prevStatus, newValue: task.status }
@@ -665,7 +691,7 @@ export const taskController = {
         if (startDate !== undefined && newStartDate !== prevStartDate) {
           await TaskEvent.logEvent({
             task: task._id,
-            project: task.project._id || task.project,
+            project: task.project?._id || task.project,
             user: req.user._id,
             action: TASK_EVENT_ACTIONS.START_DATE_CHANGED,
             details: { previousValue: prevStartDate, newValue: newStartDate }
@@ -675,7 +701,7 @@ export const taskController = {
         if (dueDate !== undefined && newDueDate !== prevDueDate) {
           await TaskEvent.logEvent({
             task: task._id,
-            project: task.project._id || task.project,
+            project: task.project?._id || task.project,
             user: req.user._id,
             action: TASK_EVENT_ACTIONS.DUE_DATE_CHANGED,
             details: { previousValue: prevDueDate, newValue: newDueDate }
@@ -738,19 +764,19 @@ export const taskController = {
 
       // Assignees update
       if (Array.isArray(assignees)) {
-        const project = await Project.findById(task.project._id);
+        const project = task.project ? await Project.findById(task.project._id) : null;
         const validated = [];
         for (const uid of assignees) {
           const u = await User.findById(uid);
           if (u && u.isActive) {
             validated.push(u._id);
-            if (!project.members.some((member) => member.toString() === u._id.toString())) {
+            if (project && !project.members.some((member) => member.toString() === u._id.toString())) {
               project.members.push(u._id);
             }
           }
         }
         task.assignees = validated;
-        await project.save();
+        if (project) await project.save();
       }
 
       if (contactId !== undefined) {
@@ -779,7 +805,7 @@ export const taskController = {
       if (status && task.status !== prevStatus) {
         await TaskEvent.logEvent({
           task: task._id,
-          project: task.project._id || task.project,
+          project: task.project?._id || task.project,
           user: req.user._id,
           action: TASK_EVENT_ACTIONS.STATUS_CHANGED,
           details: { previousValue: prevStatus, newValue: task.status }
@@ -789,7 +815,7 @@ export const taskController = {
       if (priority && task.priority !== prevPriority) {
         await TaskEvent.logEvent({
           task: task._id,
-          project: task.project._id || task.project,
+          project: task.project?._id || task.project,
           user: req.user._id,
           action: TASK_EVENT_ACTIONS.PRIORITY_CHANGED,
           details: { previousValue: prevPriority, newValue: task.priority }
@@ -800,7 +826,7 @@ export const taskController = {
       if (dueDate !== undefined && newDueDate !== prevDueDate) {
         await TaskEvent.logEvent({
           task: task._id,
-          project: task.project._id || task.project,
+          project: task.project?._id || task.project,
           user: req.user._id,
           action: TASK_EVENT_ACTIONS.DUE_DATE_CHANGED,
           details: { previousValue: prevDueDate, newValue: newDueDate }
@@ -816,7 +842,7 @@ export const taskController = {
         if (hasChanged) {
           await TaskEvent.logEvent({
             task: task._id,
-            project: task.project._id || task.project,
+            project: task.project?._id || task.project,
             user: req.user._id,
             action: TASK_EVENT_ACTIONS.ASSIGNMENT_CHANGED,
             details: { previousAssignees: prevAssignees, newAssignees }
@@ -826,7 +852,7 @@ export const taskController = {
         if (contactAssignmentChanged) {
           await TaskEvent.logEvent({
             task: task._id,
-            project: task.project._id || task.project,
+            project: task.project?._id || task.project,
             user: req.user._id,
             action: TASK_EVENT_ACTIONS.ASSIGNMENT_CHANGED,
             details: {
@@ -839,7 +865,7 @@ export const taskController = {
 
       await TaskEvent.logEvent({
         task: task._id,
-        project: task.project._id || task.project,
+        project: task.project?._id || task.project,
         user: req.user._id,
         action: TASK_EVENT_ACTIONS.TASK_UPDATED,
         details: { title: task.title }
@@ -853,7 +879,7 @@ export const taskController = {
 
       if (contactAssignmentChanged && populated.assignedContact) {
         console.info(`[TASK_ASSIGNMENT] Queuing WhatsApp notification for contact ${populated.assignedContact.fullName}.`);
-        await taskAssignmentNotificationService.enqueue(populated, populated.assignedContact);
+        await notifyAssignedContact(populated, populated.assignedContact);
       }
 
       // Dispatch relevant notification triggers
@@ -926,7 +952,7 @@ export const taskController = {
       if (prevStatus !== status) {
         await TaskEvent.logEvent({
           task: task._id,
-          project: task.project._id || task.project,
+          project: task.project?._id || task.project,
           user: req.user._id,
           action: TASK_EVENT_ACTIONS.STATUS_CHANGED,
           details: {
@@ -981,7 +1007,7 @@ export const taskController = {
 
       await TaskEvent.logEvent({
         task: task._id,
-        project: task.project._id || task.project,
+        project: task.project?._id || task.project,
         user: req.user._id,
         action: isArchived ? TASK_EVENT_ACTIONS.TASK_ARCHIVED : TASK_EVENT_ACTIONS.TASK_RESTORED,
         details: { isArchived }

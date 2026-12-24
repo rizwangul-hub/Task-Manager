@@ -5,6 +5,7 @@ import { Task, TASK_SOURCES } from '../models/task.model.js';
 import { TaskDraft } from '../models/taskDraft.model.js';
 import { TaskEvent } from '../models/taskEvent.model.js';
 import { TaskWhatsAppNotification } from '../models/taskWhatsAppNotification.model.js';
+import { TaskEmailNotification } from '../models/taskEmailNotification.model.js';
 import { TimeEntry } from '../models/timeEntry.model.js';
 import { MonitoredGroup } from '../models/monitoredGroup.model.js';
 import { USER_ROLES } from '../models/user.model.js';
@@ -87,7 +88,8 @@ export const resetWhatsAppHistory = async (admin) => {
         Comment.deleteMany({ task: { $in: taskIds } }),
         TimeEntry.deleteMany({ task: { $in: taskIds } }),
         TaskWhatsAppNotification.deleteMany({ task: { $in: taskIds } }),
-        Notification.deleteMany({ task: { $in: taskIds } })
+        Notification.deleteMany({ task: { $in: taskIds } }),
+        TaskEmailNotification.deleteMany({ task: { $in: taskIds } })
       ]);
 
     result.taskEvents = taskEvents.deletedCount || 0;

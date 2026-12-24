@@ -53,6 +53,11 @@ const contactSchema = new mongoose.Schema(
       default: '',
       maxlength: [2000, 'Notes cannot exceed 2000 characters']
     },
+    // Group messages from a boss may create tasks without review.
+    isBoss: {
+      type: Boolean,
+      default: false
+    },
     isActive: {
       type: Boolean,
       default: true

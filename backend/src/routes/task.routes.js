@@ -31,6 +31,11 @@ router.post(
   taskController.retryWhatsAppNotification
 );
 router.post(
+  '/:id/email-notifications/:notificationId/retry',
+  authorize(USER_ROLES.ADMIN, USER_ROLES.MANAGER),
+  taskController.retryEmailNotification
+);
+router.post(
   '/:id/retry-whatsapp',
   authorize(USER_ROLES.ADMIN, USER_ROLES.MANAGER),
   taskController.retryWhatsAppNotification

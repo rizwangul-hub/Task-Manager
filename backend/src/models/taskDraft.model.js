@@ -64,6 +64,8 @@ const taskDraftSchema = new mongoose.Schema(
       description: { type: String, default: '', trim: true },
       assigneeName: { type: String, default: '', trim: true },
       assigneePhone: { type: String, default: '', trim: true },
+      assigneeMention: { type: String, default: '', trim: true },
+      assigneeContactId: { type: mongoose.Schema.Types.ObjectId, ref: 'Contact', default: null },
       projectName: { type: String, default: '', trim: true },
       projectId: { type: mongoose.Schema.Types.ObjectId, ref: 'Project', default: null },
       priority: {
@@ -99,6 +101,10 @@ const taskDraftSchema = new mongoose.Schema(
       },
       startDate: { type: Date, default: undefined },
       dueDate: { type: Date, default: undefined }
+    },
+    autoCreation: {
+      created: { type: Boolean, default: false },
+      reason: { type: String, default: '', trim: true }
     },
     createdTask: {
       type: mongoose.Schema.Types.ObjectId,

@@ -1,13 +1,13 @@
 import mongoose from 'mongoose';
 import { MonitoredGroup } from '../models/monitoredGroup.model.js';
 import { TaskDraft, TASK_DRAFT_STATUSES } from '../models/taskDraft.model.js';
-import { Task, TASK_STATUSES, TASK_PRIORITIES, TASK_SOURCES } from '../models/task.model.js';
+import { Task, TASK_PRIORITIES } from '../models/task.model.js';
 import { Project } from '../models/project.model.js';
 import { User } from '../models/user.model.js';
 import { Contact } from '../models/contact.model.js';
-import { TaskEvent, TASK_EVENT_ACTIONS } from '../models/taskEvent.model.js';
 import { getParticipatingGroups, getWhatsAppDiagnostics } from '../services/whatsappService.js';
 import { extractTaskFromWhatsAppMessage } from '../services/aiTaskExtraction.service.js';
+import { createTaskFromDraft } from '../services/whatsappTask.service.js';
 import { socketService } from '../services/socket.service.js';
 import { emailService } from '../services/email.service.js';
 import { env } from '../config/env.js';
@@ -105,6 +105,7 @@ export const whatsappDraftController = {
           groupName: bg.subject || stored?.groupName || 'Unnamed Group',
           isMonitored: stored?.isMonitored || false,
           isPaused: stored?.isPaused || false,
+          autoCreateTasks: stored?.autoCreateTasks || false,
           participantCount: bg.size || stored?.participantCount || 0,
           lastMessageAt: stored?.lastMessageAt || null,
           isOnlineInBaileys: true
@@ -119,6 +120,7 @@ export const whatsappDraftController = {
             groupName: stored.groupName || 'Monitored Group',
             isMonitored: stored.isMonitored,
             isPaused: stored.isPaused || false,
+            autoCreateTasks: stored.autoCreateTasks || false,
             participantCount: stored.participantCount || 0,
             lastMessageAt: stored.lastMessageAt || null,
             isOnlineInBaileys: false
@@ -151,7 +153,7 @@ export const whatsappDraftController = {
    */
   toggleMonitoredGroup: async (req, res, next) => {
     try {
-      const { groupJid, groupName, isMonitored, isPaused, participantCount } = req.body || {};
+      const { groupJid, groupName, isMonitored, isPaused, autoCreateTasks, participantCount } = req.body || {};
 
       if (!groupJid || typeof groupJid !== 'string' || !groupJid.endsWith('@g.us')) {
         return next(new AppError('A valid WhatsApp group JID (ending with @g.us) is required.', 400));
@@ -161,6 +163,7 @@ export const whatsappDraftController = {
       if (groupName !== undefined) updateFields.groupName = String(groupName).trim();
       if (isMonitored !== undefined) updateFields.isMonitored = Boolean(isMonitored);
       if (isPaused !== undefined) updateFields.isPaused = Boolean(isPaused);
+      if (autoCreateTasks !== undefined) updateFields.autoCreateTasks = autoCreateTasks === true;
       if (typeof participantCount === 'number') updateFields.participantCount = participantCount;
 
       const doc = await MonitoredGroup.findOneAndUpdate(
@@ -283,8 +286,8 @@ export const whatsappDraftController = {
 
       const [drafts, total, statusCounts] = await Promise.all([
         TaskDraft.find(query)
-          .populate('aiExtraction.projectId', 'title projectKey')
-          .populate('editableFields.projectId', 'title projectKey')
+          .populate('aiExtraction.projectId', 'name projectKey')
+          .populate('editableFields.projectId', 'name projectKey')
           .populate('createdTask', 'title taskKey status priority')
           .sort({ messageTimestamp: -1 })
           .skip(skip)
@@ -349,8 +352,8 @@ export const whatsappDraftController = {
       }
 
       const draft = await TaskDraft.findById(req.params.id)
-        .populate('aiExtraction.projectId', 'title projectKey')
-        .populate('editableFields.projectId', 'title projectKey')
+        .populate('aiExtraction.projectId', 'name projectKey')
+        .populate('editableFields.projectId', 'name projectKey')
         .populate('createdTask', 'title taskKey status priority project');
 
       if (!draft) {
@@ -415,8 +418,8 @@ export const whatsappDraftController = {
       await draft.save();
 
       const populated = await TaskDraft.findById(draft._id)
-        .populate('aiExtraction.projectId', 'title projectKey')
-        .populate('editableFields.projectId', 'title projectKey');
+        .populate('aiExtraction.projectId', 'name projectKey')
+        .populate('editableFields.projectId', 'name projectKey');
 
       res.status(200).json({
         status: 'success',
@@ -518,16 +521,6 @@ export const whatsappDraftController = {
         return next(new AppError('Start date cannot be after due date.', 400));
       }
 
-      // Generate incremental taskKey based on existing tasks in project or general workspace
-      const prefix = project?.projectKey || 'TASK';
-      let count = await Task.countDocuments({ project: project?._id || null });
-      let keyCandidate = `${prefix}-${count + 1}`;
-      while (await Task.exists({ taskKey: keyCandidate })) {
-        count += 1;
-        keyCandidate = `${prefix}-${count + 1}`;
-      }
-      const taskKey = keyCandidate;
-
       let assignedUserIds = [req.user._id];
       let assignedContactId = null;
 
@@ -602,74 +595,25 @@ export const whatsappDraftController = {
         }
       }
 
-      // Create Task document
-      const newTask = await Task.create({
-        title: effectiveTitle,
-        description: effectiveDescription,
-        project: project?._id || null,
-        taskKey,
-        creator: req.user._id,
-        assignees: assignedUserIds,
-        assignedContact: assignedContactId,
-        status: TASK_STATUSES.TO_DO,
-        priority: effectivePriority,
-        startDate: effectiveStartDate,
-        dueDate: effectiveDueDate,
-        source: TASK_SOURCES.WHATSAPP,
-        businessCategory: effectiveBusinessCategory,
-        whatsappMessageId: draft.messageId,
-        whatsappDraftId: draft._id,
-        previewImage: draft.previewImage?.url ? draft.previewImage : (draft.attachments?.[0]?.url ? { publicId: draft.attachments[0].publicId || '', url: draft.attachments[0].url } : { publicId: '', url: '' }),
-        attachments: draft.attachments && draft.attachments.length > 0 ? draft.attachments.map(a => ({
-          publicId: a.publicId || '',
-          public_id: a.publicId || '',
-          url: a.url,
-          fileName: a.fileName || 'whatsapp_image.jpg',
-          fileType: a.fileType || 'image/jpeg',
-          bytes: a.bytes || 0,
-          uploadedBy: req.user._id,
-          uploadedAt: a.uploadedAt || new Date()
-        })) : [],
-        groupName: draft.groupName || '',
-        whatsappSender: {
-          phone: draft.senderJid,
-          name: draft.senderName,
-          sentAt: draft.messageTimestamp
+      const contact = assignedContactId ? await Contact.findById(assignedContactId) : null;
+      const { task: populatedTask, draft: updatedDraft } = await createTaskFromDraft({
+        draft,
+        actor: req.user,
+        project,
+        assigneeIds: assignedUserIds,
+        contact,
+        fields: {
+          title: effectiveTitle,
+          description: effectiveDescription,
+          priority: effectivePriority,
+          startDate: effectiveStartDate,
+          dueDate: effectiveDueDate,
+          businessCategory: effectiveBusinessCategory
         },
-        sourceMetadata: {
-          groupJid: draft.groupJid,
-          groupName: draft.groupName,
-          messageId: draft.messageId,
-          senderJid: draft.senderJid,
-          senderName: draft.senderName,
-          messageTimestamp: draft.messageTimestamp,
-          rawMessageText: draft.rawMessageText,
-          draftId: draft._id,
-          businessCategory: effectiveBusinessCategory,
-          aiModelUsed: draft.aiExtraction?.modelUsed || draft.extractorProvider || 'gemini',
-          reason: draft.aiExtraction?.reason || '',
-          approvedBy: req.user.name || req.user.email,
-          approvedAt: new Date()
-        }
+        approvedBy: req.user.name || req.user.email
       });
 
-      // Atomic transition on draft to prevent double approval
-      const updatedDraft = await TaskDraft.findOneAndUpdate(
-        { _id: draft._id, status: { $ne: TASK_DRAFT_STATUSES.APPROVED } },
-        {
-          $set: {
-            status: TASK_DRAFT_STATUSES.APPROVED,
-            createdTask: newTask._id,
-            approvedAt: new Date()
-          }
-        },
-        { new: true }
-      );
-
-      // If updatedDraft is null, someone concurrently approved it
-      if (!updatedDraft) {
-        // Rollback created task
-        await Task.findByIdAndDelete(newTask._id);
+      if (!populatedTask) {
         const freshDraft = await TaskDraft.findById(draft._id).populate('createdTask');
         return res.status(200).json({
           status: 'success',
@@ -680,45 +624,6 @@ export const whatsappDraftController = {
           }
         });
       }
-
-      // Log task event
-      await TaskEvent.logEvent({
-        task: newTask._id,
-        project: project?._id || null,
-        user: req.user._id,
-        action: TASK_EVENT_ACTIONS.TASK_CREATED,
-        details: {
-          title: newTask.title,
-          taskKey: newTask.taskKey,
-          status: newTask.status,
-          priority: newTask.priority,
-          source: 'WhatsApp Draft Approval',
-          groupName: draft.groupName,
-          senderName: draft.senderName
-        }
-      });
-
-      const populatedTask = await Task.findById(newTask._id)
-        .populate('project', 'name projectKey')
-        .populate('creator', 'name email')
-        .populate('assignees', 'name email role')
-        .populate('assignedContact', 'fullName whatsappNumber email jobTitle isActive');
-
-      if (assignedContactId) {
-        try {
-          const contactDoc = await Contact.findById(assignedContactId);
-          if (contactDoc) {
-            const { taskAssignmentNotificationService } = await import('../services/taskAssignmentNotification.service.js');
-            await taskAssignmentNotificationService.enqueue(populatedTask, contactDoc);
-          }
-        } catch (notifErr) {
-          // Non-blocking notification error
-        }
-      }
-
-      // Real-time notification
-      socketService.broadcast('task:created', populatedTask.toJSON());
-      socketService.broadcast('whatsapp:draft_approved', updatedDraft.toJSON());
 
       res.status(201).json({
         status: 'success',
@@ -790,7 +695,7 @@ export const whatsappDraftController = {
       draft.attempts = (draft.attempts || 0) + 1;
 
       try {
-        const { extraction, provider } = await extractTaskFromWhatsAppMessage(draft.rawMessageText, {
+        const { extraction, additionalExtractions = [], provider } = await extractTaskFromWhatsAppMessage(draft.rawMessageText, {
           senderName: draft.senderName,
           messageTimestamp: draft.messageTimestamp
         });
@@ -807,6 +712,34 @@ export const whatsappDraftController = {
         draft.extractorProvider = provider;
         draft.processingError = null;
         await draft.save();
+
+        // The message may hold more tasks than the failed attempt found.
+        if (!draft.messageId.includes('#')) {
+          for (const [index, item] of additionalExtractions.entries()) {
+            const messageId = `${draft.messageId}#${index + 2}`;
+            await TaskDraft.updateOne(
+              { groupJid: draft.groupJid, messageId },
+              {
+                $setOnInsert: {
+                  groupName: draft.groupName,
+                  senderJid: draft.senderJid,
+                  senderName: draft.senderName,
+                  messageTimestamp: draft.messageTimestamp,
+                  rawMessageText: draft.rawMessageText,
+                  attachments: draft.attachments,
+                  previewImage: draft.previewImage,
+                  status: item.missingInformation?.length || item.confidence < 0.6
+                    ? TASK_DRAFT_STATUSES.NEEDS_CLARIFICATION
+                    : TASK_DRAFT_STATUSES.AWAITING_REVIEW,
+                  aiExtraction: item,
+                  extractorProvider: provider,
+                  attempts: 1
+                }
+              },
+              { upsert: true }
+            );
+          }
+        }
 
         res.status(200).json({
           status: 'success',

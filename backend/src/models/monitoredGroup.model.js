@@ -23,6 +23,11 @@ const monitoredGroupSchema = new mongoose.Schema(
       type: Boolean,
       default: false
     },
+    // Opt-in: let boss messages in this group create tasks without review.
+    autoCreateTasks: {
+      type: Boolean,
+      default: false
+    },
     participantCount: {
       type: Number,
       default: 0

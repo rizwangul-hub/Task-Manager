@@ -49,6 +49,7 @@ export const TaskDetailsModal = ({
   const [activeTab, setActiveTab] = useState('overview');
   const [task, setTask] = useState(null);
   const [whatsappNotifications, setWhatsappNotifications] = useState([]);
+  const [emailNotifications, setEmailNotifications] = useState([]);
   const [whatsappHistoryError, setWhatsappHistoryError] = useState('');
   const [retryingNotificationId, setRetryingNotificationId] = useState(null);
   const [loadingTask, setLoadingTask] = useState(false);
@@ -110,6 +111,7 @@ export const TaskDetailsModal = ({
       const res = await taskService.getTaskById(taskId);
       setTask(res.data.task);
       setWhatsappNotifications(res.data.task.whatsappNotifications || []);
+      setEmailNotifications(res.data.task.emailNotifications || []);
       setWhatsappHistoryError('');
     } catch (err) {
       setTaskError(err.message || 'Failed to load task details.');
@@ -123,6 +125,7 @@ export const TaskDetailsModal = ({
     try {
       const response = await taskService.getWhatsAppNotifications(taskId);
       setWhatsappNotifications(response.data.notifications || []);
+      setEmailNotifications(response.data.emailNotifications || []);
       setWhatsappHistoryError('');
     } catch (error) {
       setWhatsappHistoryError(error.message || 'Could not refresh WhatsApp notification history.');
@@ -131,7 +134,7 @@ export const TaskDetailsModal = ({
   }, [taskId]);
 
   useEffect(() => {
-    const isSending = whatsappNotifications.some(({ status }) =>
+    const isSending = [...whatsappNotifications, ...emailNotifications].some(({ status }) =>
       status === 'pending' || status === 'processing' || status === 'server_ack'
     );
     if (!isOpen || !taskId || !isSending) return undefined;
@@ -140,7 +143,20 @@ export const TaskDetailsModal = ({
       loadWhatsAppNotifications().catch(() => {});
     }, 3000);
     return () => clearInterval(timer);
-  }, [isOpen, taskId, whatsappNotifications, loadWhatsAppNotifications]);
+  }, [isOpen, taskId, whatsappNotifications, emailNotifications, loadWhatsAppNotifications]);
+
+  const handleRetryEmailNotification = async (notificationId) => {
+    setRetryingNotificationId(notificationId);
+    try {
+      await taskService.retryEmailNotification(taskId, notificationId);
+      toast.success('Email retry queued.');
+      await loadWhatsAppNotifications();
+    } catch (err) {
+      toast.error(err.message || 'Could not retry the email.');
+    } finally {
+      setRetryingNotificationId(null);
+    }
+  };
 
   const handleRetryWhatsAppNotification = async (notificationId) => {
     setRetryingNotificationId(notificationId);
@@ -665,7 +681,7 @@ export const TaskDetailsModal = ({
               )}
 
               <div className="overview-section">
-                <h4 className="section-label">Assignment & WhatsApp History</h4>
+                <h4 className="section-label">Assignment, WhatsApp & Email History</h4>
                 <div className="task-desc-box">
                   <p>
                     <strong>Assigned contact:</strong>{' '}
@@ -728,6 +744,36 @@ export const TaskDetailsModal = ({
                       ))}
                     </div>
                   )}
+                  {emailNotifications.map((notification) => (
+                    <div key={notification._id} className="border-t pt-3 mt-3">
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.35rem' }}>
+                        <strong>Email:</strong>
+                        {notification.status === 'sent' ? (
+                          <StatusBadge status="completed" label="Sent" size="sm" />
+                        ) : notification.status === 'failed' ? (
+                          <StatusBadge status="offline" label="Failed" size="sm" />
+                        ) : (
+                          <StatusBadge status="pending" label="Sending" size="sm" />
+                        )}
+                      </div>
+                      <p><strong>To:</strong> {notification.contactName} · {notification.recipientEmail}</p>
+                      {notification.sentAt && <p><strong>Sent:</strong> {formatDateTime(notification.sentAt)}</p>}
+                      {notification.failureReason && <p className="text-danger"><strong>Failure:</strong> {notification.failureReason}</p>}
+                      {notification.status === 'failed' && canManage && (
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          isLoading={retryingNotificationId === notification._id}
+                          disabled={Boolean(retryingNotificationId)}
+                          onClick={() => handleRetryEmailNotification(notification._id)}
+                          className="mt-2"
+                        >
+                          Retry email
+                        </Button>
+                      )}
+                    </div>
+                  ))}
                 </div>
               </div>
 

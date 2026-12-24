@@ -25,6 +25,7 @@ const isNotificationAllowedByPreferences = (user, type, channel = 'in_app') => {
   if (channel === 'email') {
     if (prefs.emailNotifications === false) return false;
     const allowedEmailTypes = [
+      NOTIFICATION_TYPES.TASK_ASSIGNED,
       NOTIFICATION_TYPES.TASK_OVERDUE,
       NOTIFICATION_TYPES.TASK_UPCOMING_DUE,
       NOTIFICATION_TYPES.DEADLINE_NEAR
@@ -233,17 +234,15 @@ export const notificationService = {
   notifyTaskAssigned: async (task, assigner, newAssigneeIds = []) => {
     if (!task || !newAssigneeIds.length) return;
 
-    const actionUrl = `${env.FRONTEND_URL}/tasks`;
+    const actionUrl = `${env.FRONTEND_URL}/all-tasks`;
     const projectName = task.project?.name || 'Project';
     const recipientsToNotify = newAssigneeIds.filter(
       (assigneeId) => assigneeId.toString() !== assigner?._id?.toString()
     );
-    const recipientIdsWithEmail = recipientsToNotify.filter((assigneeId) =>
-      (task.assignees || []).some((assignee) =>
-        (assignee._id || assignee).toString() === assigneeId.toString() &&
-        Boolean(assignee.email)
-      )
-    );
+    const contactEmail = task.assignedContact?.email?.toLowerCase() || '';
+    const emailOf = (assigneeId) => (task.assignees || [])
+      .find((assignee) => (assignee._id || assignee).toString() === assigneeId.toString())
+      ?.email?.toLowerCase();
 
     for (const assigneeId of recipientsToNotify) {
 
@@ -268,7 +267,11 @@ export const notificationService = {
         projectId: task.project?._id || task.project,
         dedupKey,
         metadata: { assignerId: assigner?._id },
-        emailTemplate
+        emailTemplate,
+        // The assigned contact is emailed separately; do not email the same person twice.
+        channel: contactEmail && emailOf(assigneeId) === contactEmail
+          ? NOTIFICATION_CHANNELS.IN_APP
+          : NOTIFICATION_CHANNELS.BOTH
       });
     }
 
@@ -326,7 +329,7 @@ export const notificationService = {
       }
     });
 
-    const actionUrl = `${env.FRONTEND_URL}/tasks`;
+    const actionUrl = `${env.FRONTEND_URL}/all-tasks`;
     const projectName = task.project?.name || 'Project';
 
     for (const recipientId of recipients) {
@@ -400,7 +403,7 @@ export const notificationService = {
       }
     });
 
-    const actionUrl = `${env.FRONTEND_URL}/tasks`;
+    const actionUrl = `${env.FRONTEND_URL}/all-tasks`;
     const snippet = commentContent.trim().substring(0, 120);
 
     for (const recipientId of recipients) {

@@ -202,8 +202,9 @@ test('Phase 6 Integration - Notifications, Sockets, Scheduler & Email Outbox', a
     html: '<p>Test</p>',
     text: 'Test'
   });
-  assert.strictEqual(emailRes.success, false);
-  assert.strictEqual(emailRes.reason, 'unconfigured');
+  // Test mode never delivers: it reports a suppressed message.
+  assert.strictEqual(emailRes.success, true);
+  assert.strictEqual(emailRes.messageId, '<test-email-suppressed>');
 
   // 3. Outbox lifecycle statuses
   assert.strictEqual(OUTBOX_STATUSES.PENDING, 'pending');

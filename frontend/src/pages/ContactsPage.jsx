@@ -114,7 +114,7 @@ export const ContactsPage = () => {
             <tbody>
               {contacts.map((contact) => (
                 <tr key={contact._id}>
-                  <td><strong>{contact.fullName}</strong></td>
+                  <td><strong>{contact.fullName}</strong>{contact.isBoss && <> <StatusBadge status="active" label="Boss" size="sm" dot={false} /></>}</td>
                   <td>{formatWhatsAppNumber(contact.whatsappNumber)}</td>
                   <td>{contact.email || '—'}</td>
                   <td>{contact.jobTitle || '—'}</td>

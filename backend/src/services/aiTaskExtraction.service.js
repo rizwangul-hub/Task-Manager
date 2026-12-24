@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import { Project } from '../models/project.model.js';
+import { Contact } from '../models/contact.model.js';
 import { logger } from '../utils/logger.js';
 
 export const BUSINESS_CATEGORIES = [
@@ -199,7 +200,7 @@ const ACTION_INDICATORS = [
 /**
  * Strict validator for AI or heuristic extraction output
  */
-export function validateExtractionOutput(raw, availableProjects = []) {
+export function validateExtractionOutput(raw, availableProjects = [], employees = []) {
   if (!raw || typeof raw !== 'object') {
     throw new Error('Extraction output must be an object');
   }
@@ -212,6 +213,10 @@ export function validateExtractionOutput(raw, availableProjects = []) {
   let description = String(raw.description || '').trim().slice(0, 10000);
   let assigneeName = typeof raw.assigneeName === 'string' ? raw.assigneeName.trim().slice(0, 100) : '';
   let assigneePhone = typeof raw.assigneePhone === 'string' ? raw.assigneePhone.trim().slice(0, 30) : '';
+  const assigneeMention = typeof raw.assigneeMention === 'string' ? raw.assigneeMention.trim().slice(0, 100) : '';
+  const assigneeContactId = employees.find(
+    (employee) => raw.assigneeContactId && String(employee._id) === String(raw.assigneeContactId)
+  )?._id || null;
   let projectName = typeof raw.projectName === 'string' ? raw.projectName.trim().slice(0, 150) : '';
   let reason = typeof raw.reason === 'string' ? raw.reason.trim() : '';
   let businessCategory = 'NEEDS_REVIEW';
@@ -274,6 +279,8 @@ export function validateExtractionOutput(raw, availableProjects = []) {
     title,
     description,
     assigneeName,
+    assigneeMention,
+    assigneeContactId,
     assigneePhone,
     projectName,
     projectId,
@@ -531,6 +538,18 @@ export function extractTaskHeuristic(text, { senderName = '', messageTimestamp =
   };
 }
 
+// Names and job titles only: phone numbers and emails are never sent to the AI provider.
+const describeEmployees = (employees = []) =>
+  employees.map((employee) => ({ id: employee._id, name: employee.fullName, jobTitle: employee.jobTitle || undefined }));
+
+const MAX_TASKS_PER_MESSAGE = 10;
+
+const ASSIGNEE_AND_SPLIT_RULES = `ASSIGNEE AND MULTIPLE TASK RULES:
+- Copy the assignee's name into "assigneeMention" as it was written or spoken. Do not complete, correct or expand it.
+- Set "assigneeContactId" only when exactly one person in Employees fits. If two people share the name, leave it null.
+- Never choose an assignee because of their job title. If nobody is named, leave the assignee fields null.
+- If the message asks for separate pieces of work, or gives work to different people, return the first task at the top level and every other task in "additionalTasks". Steps of one piece of work for one person are a single task.`;
+
 /**
  * Call Gemini API with official REST structure, x-goog-api-key, and dynamic model fallback
  */
@@ -592,6 +611,9 @@ Choose exactly one businessCategory from:
 Reference message timestamp: ${context.messageTimestamp.toISOString()}
 Sender: ${context.senderName || 'Unknown'}
 Available workspace projects: ${JSON.stringify(context.projects.map((p) => ({ id: p._id, title: p.title })))}
+Employees: ${JSON.stringify(describeEmployees(context.employees))}
+
+${ASSIGNEE_AND_SPLIT_RULES}
 
 ${isVoice ? 'Listen to the audio content provided in the attachment.' : `Input WhatsApp Message:\n"""${text}"""`}
 
@@ -601,6 +623,8 @@ Return ONLY a valid JSON object matching this schema:
   "title": string (concise actionable title, max 100 chars, or empty string if not a task),
   "description": string (clear instructions${isVoice ? ' including complete speech transcription' : ' based strictly on message content'}, or empty string if not a task),
   "assigneeName": string or null (name of the person asked to do the task, e.g. "Fahad Rasheed", "Khurshid Anwar", "Sarfraz", or null),
+  "assigneeMention": string or null (the name exactly as written or spoken, in Latin letters),
+  "assigneeContactId": string or null (id from Employees, only when exactly one employee fits),
   "assigneePhone": string or null (never invent, leave null if not provided),
   "priority": "Low" | "Medium" | "High" | "Urgent",
   "dueDate": ISO string or null (interpret relative dates like 'tomorrow', 'kal', 'by Monday' using the reference message timestamp),
@@ -609,7 +633,8 @@ Return ONLY a valid JSON object matching this schema:
   "projectId": string or null (matching id from available projects only if confident),
   "confidence": number between 0 and 1,
   "reason": string (brief explanation of business context, department, and whether this is a genuine work task),
-  "missingInformation": array of strings (ambiguous details that require manual confirmation)
+  "missingInformation": array of strings (only details without which the work cannot start; a missing due date, project or priority is NOT missing information),
+  "additionalTasks": array of objects with this same shape, without additionalTasks (empty array when there is only one task)
 }`;
 
   let lastError = null;
@@ -831,6 +856,9 @@ If it is casual chit-chat, a greeting, joke, or announcement with no actionable 
 Reference message timestamp: ${context.messageTimestamp.toISOString()}
 Sender: ${context.senderName || 'Unknown'}
 Available workspace projects: ${JSON.stringify(context.projects.map((p) => ({ id: p._id, title: p.title })))}
+Employees: ${JSON.stringify(describeEmployees(context.employees))}
+
+${ASSIGNEE_AND_SPLIT_RULES}
 
 Return ONLY valid JSON matching this schema:
 {
@@ -839,12 +867,15 @@ Return ONLY valid JSON matching this schema:
   "title": string,
   "description": string,
   "assigneeName": string or null,
+  "assigneeMention": string or null,
+  "assigneeContactId": string or null,
   "assigneePhone": string or null,
   "projectId": string or null,
   "priority": "Low" | "Medium" | "High" | "Urgent",
   "dueDate": ISO string or null,
   "reason": string,
-  "missingInformation": array of strings
+  "missingInformation": array of strings (only details without which the work cannot start),
+  "additionalTasks": array of objects with this same shape (empty array when there is only one task)
 }`;
 
   const response = await fetch('https://api.openai.com/v1/chat/completions', {
@@ -883,6 +914,7 @@ export async function extractTaskFromWhatsAppMessage(
     senderName = '',
     messageTimestamp = new Date(),
     providedProjects = null,
+    providedEmployees = null,
     audio = null
   } = {}
 ) {
@@ -891,10 +923,11 @@ export async function extractTaskFromWhatsAppMessage(
   if (!projects) {
     try {
       if (mongoose.connection && mongoose.connection.readyState === 1) {
-        projects = await Project.find({ isArchived: { $ne: true } })
-          .select('_id title')
+        const found = await Project.find({ isArchived: { $ne: true } })
+          .select('_id name')
           .lean()
           .maxTimeMS(2500);
+        projects = found.map(({ _id, name }) => ({ _id, title: name }));
       } else {
         projects = [];
       }
@@ -902,7 +935,16 @@ export async function extractTaskFromWhatsAppMessage(
       projects = [];
     }
   }
+  let employees = providedEmployees || [];
+  if (!providedEmployees && mongoose.connection?.readyState === 1) {
+    try {
+      employees = await Contact.find({ isActive: true }).select('_id fullName jobTitle').lean().maxTimeMS(2500);
+    } catch (error) {
+      logger.warn(`[WA_EXTRACT] Employee list unavailable: ${error.message}`);
+    }
+  }
   const context = {
+    employees,
     senderName,
     messageTimestamp: messageTimestamp instanceof Date ? messageTimestamp : new Date(messageTimestamp),
     projects: projects || [],
@@ -947,9 +989,21 @@ export async function extractTaskFromWhatsAppMessage(
     providerUsed = 'heuristic';
   }
 
-  const validated = validateExtractionOutput(rawOutput, projects);
+  const validated = validateExtractionOutput(rawOutput, projects, employees);
+  const additional = validated.isTask && Array.isArray(rawOutput.additionalTasks)
+    ? rawOutput.additionalTasks
+      .filter((item) => item && typeof item === 'object')
+      .slice(0, MAX_TASKS_PER_MESSAGE - 1)
+      .map((item) => validateExtractionOutput(
+        { isTask: true, confidence: validated.confidence, ...item, modelUsed: rawOutput.modelUsed },
+        projects,
+        employees
+      ))
+      .filter((item) => item.isTask && item.title)
+    : [];
   return {
     extraction: validated,
+    additionalExtractions: additional,
     provider: providerUsed,
     fallbackReason
   };

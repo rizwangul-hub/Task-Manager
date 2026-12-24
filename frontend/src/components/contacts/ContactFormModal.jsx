@@ -11,6 +11,7 @@ export const ContactFormModal = ({ isOpen, contact, onClose, onSaved, compact = 
   const [jobTitle, setJobTitle] = useState('');
   const [notes, setNotes] = useState('');
   const [isActive, setIsActive] = useState(true);
+  const [isBoss, setIsBoss] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
@@ -22,6 +23,7 @@ export const ContactFormModal = ({ isOpen, contact, onClose, onSaved, compact = 
     setJobTitle(contact?.jobTitle || '');
     setNotes(contact?.notes || '');
     setIsActive(contact?.isActive ?? true);
+    setIsBoss(contact?.isBoss ?? false);
     setError('');
   }, [contact, isOpen]);
 
@@ -36,7 +38,8 @@ export const ContactFormModal = ({ isOpen, contact, onClose, onSaved, compact = 
         email: email.trim(),
         jobTitle: jobTitle.trim(),
         notes: notes.trim(),
-        isActive
+        isActive,
+        isBoss
       };
       const response = contact
         ? await contactService.updateContact(contact._id, payload)
@@ -76,7 +79,7 @@ export const ContactFormModal = ({ isOpen, contact, onClose, onSaved, compact = 
         </FormField>
         {!compact && (
           <>
-            <FormField label="Email (optional)">
+            <FormField label="Email (optional)" helperText="Assigned tasks are also sent to this address.">
               <input className="input-field" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
             </FormField>
             <FormField label="Job Title / Role (optional)">
@@ -85,6 +88,10 @@ export const ContactFormModal = ({ isOpen, contact, onClose, onSaved, compact = 
             <FormField label="Notes (optional)">
               <textarea className="input-field textarea" rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={2000} />
             </FormField>
+            <label className="flex items-center gap-2">
+              <input type="checkbox" checked={isBoss} onChange={(e) => setIsBoss(e.target.checked)} />
+              <span>Boss: their messages can create tasks automatically in groups where this is switched on</span>
+            </label>
             {contact && (
               <label className="flex items-center gap-2">
                 <input type="checkbox" checked={isActive} onChange={(e) => setIsActive(e.target.checked)} />

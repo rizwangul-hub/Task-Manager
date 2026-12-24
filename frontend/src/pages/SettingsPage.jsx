@@ -149,6 +149,25 @@ export const SettingsPage = () => {
     }
   };
 
+  const handleToggleAutoTasks = async (group) => {
+    setTogglingJid(group.groupJid);
+    const autoCreateTasks = !group.autoCreateTasks;
+    try {
+      await whatsappService.toggleMonitoredGroup({ groupJid: group.groupJid, autoCreateTasks });
+      whatsappService.invalidateGroupsCache();
+      toast.success(autoCreateTasks
+        ? `Boss messages in "${group.groupName}" can now create tasks automatically.`
+        : `Every task from "${group.groupName}" will now wait for review.`);
+      setMonitoredGroups((prev) =>
+        prev.map((g) => g.groupJid === group.groupJid ? { ...g, autoCreateTasks } : g)
+      );
+    } catch (err) {
+      toast.error(err.message || 'Failed to update automatic tasks.');
+    } finally {
+      setTogglingJid(null);
+    }
+  };
+
   const handleTestGemini = async () => {
     setTestingGemini(true);
     setGeminiTestResult(null);
@@ -685,7 +704,7 @@ export const SettingsPage = () => {
 
             <div style={{ padding: '1rem 1.5rem 0' }}>
               <p className="card-description" style={{ margin: 0 }}>
-                Select WhatsApp groups to monitor. Incoming instructions will create drafts in your <strong>WhatsApp Task Inbox</strong>. Tasks are never added to your project board without your explicit approval.
+                Select WhatsApp groups to monitor. Incoming instructions will create drafts in your <strong>WhatsApp Task Inbox</strong>. Each draft waits for your approval unless <strong>Automatic tasks</strong> is on for the group: then a clear message from a boss that names one employee creates the task straight away.
               </p>
 
               <div
@@ -726,6 +745,7 @@ export const SettingsPage = () => {
                       <th style={{ padding: '0.75rem 0.5rem' }}>Members</th>
                       <th style={{ padding: '0.75rem 0.5rem' }}>Last Activity</th>
                       <th style={{ padding: '0.75rem 0.5rem' }}>Status</th>
+                      <th style={{ padding: '0.75rem 0.5rem' }}>Automatic tasks</th>
                       <th style={{ padding: '0.75rem 0.5rem', textAlign: 'right' }}>Actions</th>
                     </tr>
                   </thead>
@@ -747,6 +767,18 @@ export const SettingsPage = () => {
                           </td>
                           <td style={{ padding: '0.75rem 0.5rem' }}>
                             <StatusBadge status={statusVariant} label={statusText} />
+                          </td>
+                          <td style={{ padding: '0.75rem 0.5rem' }}>
+                            <label className="flex items-center gap-2">
+                              <input
+                                type="checkbox"
+                                checked={Boolean(g.autoCreateTasks)}
+                                disabled={isToggling || !g.isMonitored}
+                                onChange={() => handleToggleAutoTasks(g)}
+                                aria-label={`Automatic tasks for ${g.groupName || g.groupJid}`}
+                              />
+                              <span>{g.autoCreateTasks ? 'On' : 'Off'}</span>
+                            </label>
                           </td>
                           <td style={{ padding: '0.75rem 0.5rem', textAlign: 'right' }}>
                             <div style={{ display: 'inline-flex', gap: '0.4rem', justifyContent: 'flex-end' }}>

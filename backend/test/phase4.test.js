@@ -91,8 +91,9 @@ test('Phase 4 - Email service handles unconfigured state safely without throwing
     text: 'Test'
   });
 
-  assert.strictEqual(res.success, false);
-  assert.strictEqual(res.reason, 'unconfigured');
+  // Test mode never delivers: it reports a suppressed message.
+  assert.strictEqual(res.success, true);
+  assert.strictEqual(res.messageId, '<test-email-suppressed>');
 });
 
 test('Placeholder task recipients are routed to EMAIL_USER', () => {

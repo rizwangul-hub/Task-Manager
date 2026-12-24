@@ -835,15 +835,16 @@ export const createWhatsAppService = ({
         let extraction;
         let provider;
         let fallbackReason;
+        let additionalExtractions;
         if (inboundDependencies.extractTask) {
-          ({ extraction, provider, fallbackReason } = await inboundDependencies.extractTask(messageText, {
+          ({ extraction, additionalExtractions = [], provider, fallbackReason } = await inboundDependencies.extractTask(messageText, {
             senderName,
             messageTimestamp,
             audio: audioContext
           }));
         } else {
           const { extractTaskFromWhatsAppMessage } = await import('./aiTaskExtraction.service.js');
-          ({ extraction, provider, fallbackReason } = await extractTaskFromWhatsAppMessage(messageText, {
+          ({ extraction, additionalExtractions = [], provider, fallbackReason } = await extractTaskFromWhatsAppMessage(messageText, {
             senderName,
             messageTimestamp,
             audio: audioContext
@@ -854,137 +855,170 @@ export const createWhatsAppService = ({
           messageText = `🎙️ Voice Note: ${extraction.title}${extraction.description ? ` — "${extraction.description}"` : ''}`;
         }
 
-        let newStatus = 'awaiting_review';
-        if (!extraction.isTask) {
-          newStatus = 'ignored';
-        } else if (extraction.missingInformation?.length > 0 || extraction.confidence < 0.6) {
-          newStatus = 'needs_clarification';
-        }
-
-        let draft;
-        const draftData = {
-          groupJid: remoteJid,
-          groupName: resolvedGroupName,
-          messageId,
-          senderJid,
-          senderName,
-          messageTimestamp,
-          rawMessageText: messageText,
-          attachments,
-          previewImage,
-          status: newStatus,
-          aiExtraction: extraction,
-          extractorProvider: provider,
-          processingError: fallbackReason || null,
-          attempts: 1
+        const statusFor = (item) => {
+          if (!item.isTask) return 'ignored';
+          return item.missingInformation?.length > 0 || item.confidence < 0.6
+            ? 'needs_clarification'
+            : 'awaiting_review';
         };
 
-        try {
-          if (inboundDependencies.createDraft) {
-            draft = await inboundDependencies.createDraft(draftData);
-            if (draft) {
-              draft.aiExtraction = extraction;
-              draft.status = newStatus;
-              draft.extractorProvider = provider;
-              draft.processingError = fallbackReason || null;
-              if (attachments.length > 0) draft.attachments = attachments;
-              if (previewImage.url) draft.previewImage = previewImage;
-              await draft.save?.();
-            }
-          } else {
-            const { TaskDraft } = await import('../models/taskDraft.model.js');
-            draft = await TaskDraft.create(draftData);
-          }
-        } catch (createErr) {
-          if (createErr.code === 11000) {
-            serviceLogger.info('[WA_INBOUND_DUP_INDEX] Unique message index prevented a concurrent duplicate draft.');
-            return;
-          }
-          throw createErr;
-        }
-
-        if (newStatus === 'ignored') {
-          recordAudit({ event: 'draft_saved_ignored', remoteJid, messageId, sender: senderName, text: messageText, reason: extraction.reason });
-          serviceLogger.info('[WA_DRAFT_IGNORED] Message classified as non-task (casual chat). Saved as ignored, omitted from review queue and real-time alerts.', {
-            draftId: String(draft?._id || ''),
-            messageId,
-            reason: extraction.reason || 'Not an actionable task'
-          });
-        } else {
-          recordAudit({ event: 'draft_saved_actionable', remoteJid, messageId, sender: senderName, text: messageText, status: newStatus, title: extraction.title });
-          counters.totalDraftsCreated += 1;
-          serviceLogger.info('[WA_DRAFT_SAVED] Task draft persisted to MongoDB successfully.', {
-            draftId: String(draft?._id || ''),
-            messageId: draft?.messageId,
-            status: draft?.status,
-            provider,
-            isTask: Boolean(extraction.isTask),
-            title: extraction.title || '(none)'
-          });
-
-          serviceLogger.info('[WA_EXTRACT_RESULT] Extraction completed.', {
-            isTask: Boolean(extraction.isTask),
-            confidence: extraction.confidence,
-            provider,
+        // One message can hold several tasks. Each gets its own draft, and the
+        // suffix keeps the one-draft-per-message index meaningful.
+        const saveDraft = async (extraction, draftMessageId) => {
+          const newStatus = statusFor(extraction);
+          let draft;
+          const draftData = {
+            groupJid: remoteJid,
+            groupName: resolvedGroupName,
+            messageId: draftMessageId,
+            senderJid,
+            senderName,
+            messageTimestamp,
+            rawMessageText: messageText,
+            attachments,
+            previewImage,
             status: newStatus,
-            fallbackUsed: Boolean(fallbackReason)
-          });
-          serviceLogger.info('[WA_DRAFT_PERSISTED] Task draft saved for review.', { draftId: String(draft?._id || '') });
-        }
+            aiExtraction: extraction,
+            extractorProvider: provider,
+            processingError: fallbackReason || null,
+            attempts: 1
+          };
 
-        if (!inboundDependencies.getCheckpoint) {
           try {
-            const { WhatsAppProcessingCheckpoint } = await import('../models/whatsappProcessingCheckpoint.model.js');
-            await WhatsAppProcessingCheckpoint.findOneAndUpdate(
-              { key: 'inbound' },
-              { $max: { startedAt: messageTimestamp } },
-              { upsert: true }
-            );
-          } catch {
-            // Non-critical checkpoint update error
+            if (inboundDependencies.createDraft) {
+              draft = await inboundDependencies.createDraft(draftData);
+              if (draft) {
+                draft.aiExtraction = extraction;
+                draft.status = newStatus;
+                draft.extractorProvider = provider;
+                draft.processingError = fallbackReason || null;
+                if (attachments.length > 0) draft.attachments = attachments;
+                if (previewImage.url) draft.previewImage = previewImage;
+                await draft.save?.();
+              }
+            } else {
+              const { TaskDraft } = await import('../models/taskDraft.model.js');
+              draft = await TaskDraft.create(draftData);
+            }
+          } catch (createErr) {
+            if (createErr.code === 11000) {
+              serviceLogger.info('[WA_INBOUND_DUP_INDEX] Unique message index prevented a concurrent duplicate draft.');
+              return;
+            }
+            throw createErr;
           }
-        }
 
-        if (newStatus !== 'ignored') {
-          if (inboundDependencies.broadcastDraft) {
-            await inboundDependencies.broadcastDraft('whatsapp:draft_created', draft);
+          if (newStatus === 'ignored') {
+            recordAudit({ event: 'draft_saved_ignored', remoteJid, messageId, sender: senderName, text: messageText, reason: extraction.reason });
+            serviceLogger.info('[WA_DRAFT_IGNORED] Message classified as non-task (casual chat). Saved as ignored, omitted from review queue and real-time alerts.', {
+              draftId: String(draft?._id || ''),
+              messageId,
+              reason: extraction.reason || 'Not an actionable task'
+            });
           } else {
-            const { socketService } = await import('./socket.service.js');
-            socketService.broadcast('whatsapp:draft_created', draft);
-          }
-          serviceLogger.info('[WA_BROADCAST] Task draft update broadcast to real-time clients.');
+            recordAudit({ event: 'draft_saved_actionable', remoteJid, messageId, sender: senderName, text: messageText, status: newStatus, title: extraction.title });
+            counters.totalDraftsCreated += 1;
+            serviceLogger.info('[WA_DRAFT_SAVED] Task draft persisted to MongoDB successfully.', {
+              draftId: String(draft?._id || ''),
+              messageId: draft?.messageId,
+              status: draft?.status,
+              provider,
+              isTask: Boolean(extraction.isTask),
+              title: extraction.title || '(none)'
+            });
 
-          try {
-            const { emailService } = await import('./email.service.js');
-            const { env } = await import('../config/env.js');
-            const recipient = env.EMAIL?.emailUser || process.env.INITIAL_ADMIN_EMAIL;
-            if (recipient) {
-              const actionUrl = `${env.FRONTEND_URL || 'http://localhost:5173'}/whatsapp-inbox`;
-              const template = emailService.templates.whatsappDraftReceived({
-                draftTitle: extraction?.title || 'New WhatsApp Task Draft',
-                groupName: resolvedGroupName || remoteJid,
-                senderName,
-                senderPhone: senderJid,
-                priority: extraction?.priority || 'Medium',
-                dueDate: extraction?.dueDate ? new Date(extraction.dueDate).toLocaleDateString() : 'Not specified',
-                rawMessage: messageText,
-                actionUrl
+            serviceLogger.info('[WA_EXTRACT_RESULT] Extraction completed.', {
+              isTask: Boolean(extraction.isTask),
+              confidence: extraction.confidence,
+              provider,
+              status: newStatus,
+              fallbackUsed: Boolean(fallbackReason)
+            });
+            serviceLogger.info('[WA_DRAFT_PERSISTED] Task draft saved for review.', { draftId: String(draft?._id || '') });
+          }
+
+          let autoCreated = false;
+          const autoCreateTask = inboundDependencies.autoCreateTask ||
+            (inboundDependencies.createDraft ? null : (await import('./whatsappTask.service.js')).maybeAutoCreateTask);
+          if (newStatus !== 'ignored' && autoCreateTask) {
+            try {
+              const outcome = await autoCreateTask(draft, { senderPhone, isGroup, isVoice: hasAudio, provider });
+              autoCreated = Boolean(outcome?.created);
+              serviceLogger.info(`[WA_AUTO_TASK] ${autoCreated ? 'Task created automatically.' : 'Kept for review.'}`, {
+                draftId: String(draft?._id || ''),
+                reason: outcome?.reason
               });
-              void emailService.sendEmail({
-                to: recipient,
-                subject: template.subject,
-                html: template.html,
-                text: template.text
-              }).catch((err) => {
-                serviceLogger.warn('[WA_EMAIL_WARN] Failed to send WhatsApp draft alert email:', {
-                  error: err?.message || String(err)
+            } catch (error) {
+              // The draft is already saved, so it simply waits in the inbox.
+              serviceLogger.error('[WA_AUTO_TASK] Automatic creation failed; the draft was kept for review.', error);
+            }
+          }
+
+          if (!inboundDependencies.getCheckpoint) {
+            try {
+              const { WhatsAppProcessingCheckpoint } = await import('../models/whatsappProcessingCheckpoint.model.js');
+              await WhatsAppProcessingCheckpoint.findOneAndUpdate(
+                { key: 'inbound' },
+                { $max: { startedAt: messageTimestamp } },
+                { upsert: true }
+              );
+            } catch {
+              // Non-critical checkpoint update error
+            }
+          }
+
+          if (newStatus !== 'ignored' && !autoCreated) {
+            if (inboundDependencies.broadcastDraft) {
+              await inboundDependencies.broadcastDraft('whatsapp:draft_created', draft);
+            } else {
+              const { socketService } = await import('./socket.service.js');
+              socketService.broadcast('whatsapp:draft_created', draft);
+            }
+            serviceLogger.info('[WA_BROADCAST] Task draft update broadcast to real-time clients.');
+
+            try {
+              const { emailService } = await import('./email.service.js');
+              const { env } = await import('../config/env.js');
+              const recipient = env.EMAIL?.emailUser || process.env.INITIAL_ADMIN_EMAIL;
+              if (recipient) {
+                const actionUrl = `${env.FRONTEND_URL || 'http://localhost:5173'}/whatsapp-inbox`;
+                const template = emailService.templates.whatsappDraftReceived({
+                  draftTitle: extraction?.title || 'New WhatsApp Task Draft',
+                  groupName: resolvedGroupName || remoteJid,
+                  senderName,
+                  senderPhone: senderJid,
+                  priority: extraction?.priority || 'Medium',
+                  dueDate: extraction?.dueDate ? new Date(extraction.dueDate).toLocaleDateString() : 'Not specified',
+                  rawMessage: messageText,
+                  actionUrl
                 });
+                void emailService.sendEmail({
+                  to: recipient,
+                  subject: template.subject,
+                  html: template.html,
+                  text: template.text
+                }).catch((err) => {
+                  serviceLogger.warn('[WA_EMAIL_WARN] Failed to send WhatsApp draft alert email:', {
+                    error: err?.message || String(err)
+                  });
+                });
+              }
+            } catch (emailErr) {
+              serviceLogger.warn('[WA_EMAIL_WARN] Could not construct WhatsApp draft alert email:', {
+                error: emailErr?.message || String(emailErr)
               });
             }
-          } catch (emailErr) {
-            serviceLogger.warn('[WA_EMAIL_WARN] Could not construct WhatsApp draft alert email:', {
-              error: emailErr?.message || String(emailErr)
-            });
+          }
+        };
+
+        const extractions = [extraction, ...additionalExtractions];
+        for (const [index, item] of extractions.entries()) {
+          try {
+            await saveDraft(item, index ? `${messageId}#${index + 1}` : messageId);
+          } catch (error) {
+            // A problem with a later task must not mark the saved ones as failed.
+            if (!index) throw error;
+            serviceLogger.error(`[WA_DRAFT_ERROR] Could not save task ${index + 1} of ${extractions.length} from one message.`, error);
           }
         }
       } catch (aiErr) {

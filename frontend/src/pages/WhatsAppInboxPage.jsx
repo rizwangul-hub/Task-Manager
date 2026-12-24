@@ -471,8 +471,8 @@ export const WhatsAppInboxPage = () => {
               'Untitled Task Draft';
 
             const matchedProject =
-              draft.editableFields?.projectId?.title ||
-              draft.aiExtraction?.projectId?.title ||
+              draft.editableFields?.projectId?.name ||
+              draft.aiExtraction?.projectId?.name ||
               null;
 
             const priority =
@@ -589,6 +589,11 @@ export const WhatsAppInboxPage = () => {
                     <Sparkles size={12} color="#f59e0b" />
                     <span><strong>AI Analysis:</strong> {draft.aiExtraction.reason}</span>
                   </div>
+                )}
+                {draft.autoCreation?.reason && (
+                  <p style={{ fontSize: '0.8rem', color: '#64748b', margin: 0 }}>
+                    <strong>{draft.autoCreation.created ? 'Created automatically:' : 'Why this needs review:'}</strong> {draft.autoCreation.reason}
+                  </p>
                 )}
                 {draft.processingError && (
                   <p className="text-danger" role="status">{draft.processingError}</p>

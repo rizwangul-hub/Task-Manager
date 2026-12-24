@@ -22,6 +22,10 @@ export const taskService = {
     return apiClient.post(`/tasks/${taskId}/whatsapp-notifications/${notificationId}/retry`);
   },
 
+  retryEmailNotification: async (taskId, notificationId) => {
+    return apiClient.post(`/tasks/${taskId}/email-notifications/${notificationId}/retry`);
+  },
+
   createTask: async (taskData) => {
     taskService.invalidateStatsCache();
     return apiClient.post('/tasks', taskData);

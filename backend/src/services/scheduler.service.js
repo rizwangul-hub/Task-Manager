@@ -7,6 +7,7 @@ import { emailService } from './email.service.js';
 import { env } from '../config/env.js';
 import { logger } from '../utils/logger.js';
 import { taskAssignmentNotificationService } from './taskAssignmentNotification.service.js';
+import { taskAssignmentEmailService } from './taskAssignmentEmail.service.js';
 
 let cronTask = null;
 let taskWhatsAppOutboxTimer = null;
@@ -65,7 +66,7 @@ export async function checkDeadlinesAndOverdue() {
         projectName: task.project?.name || 'Project',
         dueDate: new Date(task.dueDate).toLocaleDateString(),
         isOverdue,
-        actionUrl: `${env.FRONTEND_URL}/tasks`
+        actionUrl: `${env.FRONTEND_URL}/all-tasks`
       });
       let allEmailsSent = true;
 
@@ -136,7 +137,7 @@ export const schedulerService = {
             projectName: task.project?.name || 'Project',
             dueDate: new Date(task.dueDate).toLocaleDateString(),
             isOverdue: true,
-            actionUrl: `${env.FRONTEND_URL}/tasks`
+            actionUrl: `${env.FRONTEND_URL}/all-tasks`
           });
 
           await notificationService.dispatch({
@@ -177,7 +178,7 @@ export const schedulerService = {
             projectName: task.project?.name || 'Project',
             dueDate: new Date(task.dueDate).toLocaleDateString(),
             isOverdue: false,
-            actionUrl: `${env.FRONTEND_URL}/tasks`
+            actionUrl: `${env.FRONTEND_URL}/all-tasks`
           });
 
           await notificationService.dispatch({
@@ -303,6 +304,9 @@ export const schedulerService = {
        const processTaskWhatsAppOutbox = () => {
         void taskAssignmentNotificationService.processPending().catch((error) => {
           logger.error('[WA_OUTBOX] Pending assignment notification processing failed:', error);
+        });
+        void taskAssignmentEmailService.processPending().catch((error) => {
+          logger.error('[EMAIL_OUTBOX] Pending assignment email processing failed:', error);
         });
       };
       processTaskWhatsAppOutbox();

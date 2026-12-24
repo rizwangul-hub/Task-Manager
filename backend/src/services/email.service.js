@@ -278,6 +278,45 @@ export const emailService = {
       return { subject, text, html };
     },
 
+    contactTaskAssigned: ({ contactName, taskTitle, taskKey, description, projectName, assignedBy, priority, dueDate, attachments = [] }) => {
+      const oneLine = (value) => String(value || '').replace(/[\r\n]+/g, ' ');
+      const details = [
+        ['Assigned by', assignedBy],
+        ['Project', projectName],
+        ['Priority', priority],
+        ['Due date', dueDate || 'No deadline']
+      ].filter(([, value]) => value);
+      const files = attachments.filter(({ url }) => /^https:\/\//i.test(url || ''));
+      const subject = `[New Task] ${taskKey}: ${oneLine(taskTitle)}`;
+      const text = [
+        `Hello ${contactName},`,
+        '',
+        'You have been assigned a new task.',
+        '',
+        `Task: ${taskTitle} (${taskKey})`,
+        ...details.map(([label, value]) => `${label}: ${value}`),
+        ...(description ? ['', description] : []),
+        ...(files.length ? ['', 'Files:', ...files.map(({ url }) => url)] : [])
+      ].join('\n');
+      const html = wrapInEmailLayout(
+        escapeHtml(subject),
+        `
+        <span class="task-badge">${escapeHtml(taskKey)}</span>
+        <h2 style="margin-top: 4px; margin-bottom: 12px; font-size: 20px;">You have a new task</h2>
+        <p>Hello ${escapeHtml(contactName)},</p>
+        <div style="background: #f8fafc; border-left: 4px solid #2563eb; padding: 12px 16px; margin: 16px 0; border-radius: 4px;">
+          <h3 style="margin: 0 0 6px 0; font-size: 16px;">${escapeHtml(taskTitle)}</h3>
+          <p style="margin: 0; font-size: 14px; color: #475569;">
+            ${details.map(([label, value]) => `<strong>${label}:</strong> ${escapeHtml(value)}`).join('<br>')}
+          </p>
+        </div>
+        ${description ? `<p style="white-space: pre-wrap;">${escapeHtml(description)}</p>` : ''}
+        ${files.length ? `<p><strong>Files:</strong><br>${files.map(({ url, fileName }) => `<a href="${escapeHtml(url)}">${escapeHtml(fileName || 'Attachment')}</a>`).join('<br>')}</p>` : ''}
+        `
+      );
+      return { subject, text, html };
+    },
+
     whatsappDraftReceived: ({ draftTitle, groupName, senderName, senderPhone, priority, dueDate, rawMessage, actionUrl }) => {
       const safeTitle = escapeHtml(draftTitle || 'New WhatsApp Task Draft');
       const safeGroupName = escapeHtml(groupName || 'WhatsApp Group');

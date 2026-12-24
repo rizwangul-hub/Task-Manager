@@ -16,7 +16,7 @@ const buildAssignmentMessage = (task, contact) => [
   'You have been assigned a new task.',
   '',
   `Task: ${task.title}`,
-  `Project: ${task.project?.name || 'Project'}`,
+  task.project?.name ? `Project: ${task.project.name}` : '',
   `Priority: ${task.priority}`,
   `Due Date: ${task.dueDate ? new Date(task.dueDate).toLocaleDateString('en-GB', {
     day: 'numeric',

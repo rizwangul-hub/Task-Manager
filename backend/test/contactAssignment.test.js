@@ -319,6 +319,7 @@ test('task creation persists the contact assignment before queuing WhatsApp', as
     projectFindById: Project.findById,
     contactFindOne: Contact.findOne,
     taskCountDocuments: Task.countDocuments,
+    taskExists: Task.exists,
     taskCreate: Task.create,
     taskFindById: Task.findById,
     taskEventLogEvent: TaskEvent.logEvent,
@@ -332,6 +333,7 @@ test('task creation persists the contact assignment before queuing WhatsApp', as
     Project.findById = async () => project;
     Contact.findOne = async () => contact;
     Task.countDocuments = async () => 0;
+    Task.exists = async () => null;
     Task.create = async (data) => {
       taskWasSaved = true;
       assert.equal(data.assignedContact.toString(), contactId.toString());
@@ -362,6 +364,7 @@ test('task creation persists the contact assignment before queuing WhatsApp', as
     Project.findById = originals.projectFindById;
     Contact.findOne = originals.contactFindOne;
     Task.countDocuments = originals.taskCountDocuments;
+    Task.exists = originals.taskExists;
     Task.create = originals.taskCreate;
     Task.findById = originals.taskFindById;
     TaskEvent.logEvent = originals.taskEventLogEvent;
@@ -378,6 +381,7 @@ test('task creation failure does not enqueue a WhatsApp notification', async () 
     projectFindById: Project.findById,
     contactFindOne: Contact.findOne,
     taskCountDocuments: Task.countDocuments,
+    taskExists: Task.exists,
     taskCreate: Task.create,
     enqueue: taskAssignmentNotificationService.enqueue
   };
@@ -388,6 +392,7 @@ test('task creation failure does not enqueue a WhatsApp notification', async () 
     Project.findById = async () => ({ _id: projectId, projectKey: 'PRJ', members: [], async save() {} });
     Contact.findOne = async () => ({ _id: contactId, fullName: 'Ahmed Khan', whatsappNumber: '+923179500901' });
     Task.countDocuments = async () => 0;
+    Task.exists = async () => null;
     Task.create = async () => { throw new Error('Task persistence failed.'); };
     taskAssignmentNotificationService.enqueue = async () => { enqueueCount += 1; };
 
@@ -402,6 +407,7 @@ test('task creation failure does not enqueue a WhatsApp notification', async () 
     Project.findById = originals.projectFindById;
     Contact.findOne = originals.contactFindOne;
     Task.countDocuments = originals.taskCountDocuments;
+    Task.exists = originals.taskExists;
     Task.create = originals.taskCreate;
     taskAssignmentNotificationService.enqueue = originals.enqueue;
   }
