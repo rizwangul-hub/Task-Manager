@@ -92,6 +92,7 @@ const SERVERLESS_RUNTIME_ERROR =
   'Baileys requires a persistent Node.js process; this API is running as a Vercel serverless function.';
 const QR_TTL_MS = 60_000;
 const MAX_RECONNECT_ATTEMPTS = 8;
+const STABLE_CONNECTION_MS = 2 * 60_000;
 const cryptoConsoleFilterKey = Symbol.for('task-manager.whatsapp-crypto-console-filter');
 const isWhatsAppOwnerProcess = () =>
   !process.env.NODE_APP_INSTANCE || process.env.NODE_APP_INSTANCE === '0';
@@ -287,6 +288,8 @@ export const createWhatsAppService = ({
   loggedOutCode = DisconnectReason.loggedOut,
   sendReadyTimeoutMs = 20_000,
   reconnectDelaysMs = [5_000, 10_000, 20_000, 40_000, 60_000],
+  // Used when another copy of the app takes over the same WhatsApp login.
+  replacedDelaysMs = [15_000, 60_000, 5 * 60_000, 15 * 60_000],
   maxReconnectAttempts = MAX_RECONNECT_ATTEMPTS,
   fileSystem = { mkdir, readdir, rename, stat },
   inboundDependencies = {},
@@ -314,6 +317,7 @@ export const createWhatsAppService = ({
   let reconnectPromise = null;
   let reconnectTimer = null;
   let reconnectAttempt = 0;
+  let replacedCount = 0;
   let stopped = false;
   let authStateLoadFailed = false;
   let authenticationValid = false;
@@ -1069,16 +1073,16 @@ export const createWhatsAppService = ({
     void extractionTask.finally(() => pendingExtractions.delete(extractionTask));
   };
 
-  const scheduleReconnect = () => {
+  const scheduleReconnect = (fixedDelayMs = null) => {
     if (stopped || connectionState === CONNECTION_STATES.LOGGED_OUT || reconnectTimer) return;
-    if (reconnectAttempt >= maxReconnectAttempts) {
+    if (fixedDelayMs === null && reconnectAttempt >= maxReconnectAttempts) {
       lastError = 'Automatic reconnection stopped after repeated failures. Use Reconnect WhatsApp to try again.';
       serviceLogger.error(`[WA] ${lastError}`);
       notifyWaiters();
       return;
     }
     const delayIndex = Math.min(reconnectAttempt, reconnectDelaysMs.length - 1);
-    const delayMs = reconnectDelaysMs[delayIndex];
+    const delayMs = fixedDelayMs ?? reconnectDelaysMs[delayIndex];
     reconnectAttempt += 1;
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null;
@@ -1210,6 +1214,7 @@ export const createWhatsAppService = ({
       stopped = false;
       authStateLoadFailed = false;
       reconnectAttempt = 0;
+      replacedCount = 0;
       connectionState = CONNECTION_STATES.DISCONNECTED;
       authenticationValid = false;
 
@@ -1734,10 +1739,15 @@ export const createWhatsAppService = ({
             serviceLogger.warn(
               `[WA_STATE] WhatsApp connection state: ${connectionState.toUpperCase()} (Reason: ${reasonName || statusCode || 'Unknown'}, StatusCode: ${statusCode || 'none'})`
             );
+            let replacedDelayMs = null;
             if (statusCode === DisconnectReason.connectionReplaced) {
-              serviceLogger.warn(
-                '[WA_STATE] Connection was replaced by another active session or dev process. Backing off reconnection to avoid collision.'
-              );
+              // Two copies reconnecting quickly only keep disconnecting each other.
+              if (lastConnectionAt && Date.now() - lastConnectionAt.getTime() >= STABLE_CONNECTION_MS) replacedCount = 0;
+              replacedDelayMs = replacedDelaysMs[Math.min(replacedCount, replacedDelaysMs.length - 1)];
+              replacedCount += 1;
+              lastError = 'Another copy of this app is using the same WhatsApp login. Stop the other copy, then use Reconnect WhatsApp.';
+              lastDisconnectionReason = lastError;
+              serviceLogger.warn(`[WA_STATE] Connection was replaced by another copy of the app. Trying again in ${Math.round(replacedDelayMs / 1000)}s.`);
             }
             // Provide a short, structured log for operators with actionable details
             serviceLogger.info('[WA_DISCONNECT_DETAILS]', {
@@ -1748,7 +1758,7 @@ export const createWhatsAppService = ({
               isLoggedOut
             });
             notifyWaiters();
-            if (!isLoggedOut && !stopped) scheduleReconnect();
+            if (!isLoggedOut && !stopped) scheduleReconnect(replacedDelayMs);
           }
         });
 

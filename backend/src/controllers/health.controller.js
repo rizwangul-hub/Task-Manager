@@ -47,12 +47,10 @@ export const getHealth = (req, res) => {
         timezone: env.SCHEDULER.timezone
       },
       whatsapp: waDiag ? {
-        connectionState: waDiag.connectionState,
-        authenticated: waDiag.authenticated,
-        connectedPhoneNumber: waDiag.connectedPhoneNumber,
+        // This page is public: never add phone numbers, chat IDs or messages here.
+        connectionStatus: waDiag.connectionStatus,
         lastConnectionAt: waDiag.lastConnectionAt,
-        stats: waDiag.stats,
-        recentInboundAudit: waDiag.recentInboundAudit || []
+        stats: waDiag.stats
       } : null
     }
   };

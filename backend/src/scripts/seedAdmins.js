@@ -1,7 +1,13 @@
 import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
 
-const uri = 'mongodb+srv://mern:stack@cluster0.a2wsoz3.mongodb.net/task-manager?retryWrites=true&w=majority';
+// Never write credentials in this file. Run it with:
+// node --env-file=.env src/scripts/seedAdmins.js   (SEED_ADMIN_PASSWORD is the first password; change it after logging in)
+const uri = process.env.MONGODB_URI;
+const seedPassword = process.env.SEED_ADMIN_PASSWORD || '';
+if (!uri || seedPassword.length < 12) {
+  throw new Error('Set MONGODB_URI and a SEED_ADMIN_PASSWORD of at least 12 characters.');
+}
 
 async function seedAdmins() {
   await mongoose.connect(uri);
@@ -11,7 +17,7 @@ async function seedAdmins() {
     {
       name: 'Kamran Ijaz',
       email: 'kamran@gmail.com',
-      password: 'kamran123',
+      password: seedPassword,
       role: 'Admin',
       phone: '+44 7880 716972',
       whatsappNumber: '447880716972'
@@ -19,7 +25,7 @@ async function seedAdmins() {
     {
       name: 'Khurshid Anwar',
       email: 'khurshid@gmail.com',
-      password: 'khurshid123',
+      password: seedPassword,
       role: 'Admin',
       phone: '+92 345 9028996',
       whatsappNumber: '923459028996'
@@ -27,7 +33,7 @@ async function seedAdmins() {
     {
       name: 'Rizwan',
       email: 'rizwan@gmail.com',
-      password: 'rizwan123',
+      password: seedPassword,
       role: 'Admin',
       phone: '+92 317 9500901',
       whatsappNumber: '923179500901'
