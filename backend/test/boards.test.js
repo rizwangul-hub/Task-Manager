@@ -1,0 +1,207 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import mongoose from 'mongoose';
+import { boardController, parseFieldValue } from '../src/controllers/board.controller.js';
+import { taskController } from '../src/controllers/task.controller.js';
+import { Automation } from '../src/models/automation.model.js';
+import { BoardColumn } from '../src/models/boardColumn.model.js';
+import { Contact } from '../src/models/contact.model.js';
+import { Task } from '../src/models/task.model.js';
+import { TaskEvent } from '../src/models/taskEvent.model.js';
+import { User } from '../src/models/user.model.js';
+import { runAutomations, runOverdueAutomations, validateAutomation } from '../src/services/automation.service.js';
+import { emailService } from '../src/services/email.service.js';
+import { notificationService } from '../src/services/notification.service.js';
+import { taskAssignmentEmailService } from '../src/services/taskAssignmentEmail.service.js';
+import { taskAssignmentNotificationService } from '../src/services/taskAssignmentNotification.service.js';
+
+const id = () => new mongoose.Types.ObjectId();
+const admin = { _id: id(), role: 'Admin' };
+const call = (handler, req) => new Promise((resolve, reject) => {
+  const res = { status(code) { this.code = code; return this; }, json(body) { resolve({ code: this.code, body }); return this; } };
+  Promise.resolve(handler({ params: {}, query: {}, body: {}, user: admin, ...req }, res, reject)).catch(reject);
+});
+const chain = (value) => {
+  const query = {};
+  for (const name of ['sort', 'select', 'populate', 'limit', 'skip', 'lean']) query[name] = () => query;
+  query.then = (resolve, reject) => Promise.resolve(value).then(resolve, reject);
+  return query;
+};
+
+test('column values are checked against the column type', () => {
+  const dropdown = { type: 'Dropdown', options: [{ label: 'Paid' }] };
+  assert.equal(parseFieldValue(dropdown, 'Paid'), 'Paid');
+  assert.equal(parseFieldValue(dropdown, 'Other'), undefined);
+  assert.equal(parseFieldValue({ type: 'Number' }, 12.5), 12.5);
+  assert.equal(parseFieldValue({ type: 'Number' }, '12'), undefined);
+  assert.equal(parseFieldValue({ type: 'Checkbox' }, false), false);
+  assert.equal(parseFieldValue({ type: 'Date' }, 'soon'), undefined);
+  assert.equal(parseFieldValue({ type: 'Text' }, { $gt: '' }), undefined);
+  assert.equal(parseFieldValue({ type: 'Text' }, ''), null);
+});
+
+test('a member can only fill cells on their own tasks', async (t) => {
+  const member = { _id: id(), role: 'Member' };
+  const updates = [];
+  let assignees = [id()];
+  t.mock.method(Task, 'findById', () => chain({ assignees, project: null }));
+  t.mock.method(BoardColumn, 'findOne', async () => ({ key: 'custom_abcd', label: 'Cost', type: 'Number', options: [] }));
+  t.mock.method(Task, 'updateOne', async (filter, update) => { updates.push(update); return { matchedCount: 0 }; });
+  const request = { params: { id: String(id()) }, body: { key: 'custom_abcd', value: 5 }, user: member };
+  await assert.rejects(call(boardController.setTaskField, request), /cannot edit/);
+  assert.equal(updates.length, 0);
+  assignees = [member._id];
+  assert.equal((await call(boardController.setTaskField, request)).code, 200);
+  assert.equal(updates[1].$push.customFields.value, 5);
+});
+
+test('columns: duplicate names, empty dropdowns and old keys', async (t) => {
+  let existing = [];
+  t.mock.method(BoardColumn, 'find', () => chain(existing));
+  t.mock.method(BoardColumn, 'create', async (data) => data);
+  const create = (body) => call(boardController.createColumn, { body });
+  await assert.rejects(create({ label: 'Stage', type: 'Dropdown', options: [] }), /at least one label/);
+  const { body } = await create({ label: 'Stage', type: 'Dropdown', options: [{ label: 'New' }, { label: 'new' }], key: 'custom_m1abcd' });
+  assert.equal(body.data.column.key, 'custom_m1abcd');
+  assert.equal(body.data.column.options.length, 1);
+  existing = [{ key: 'x', label: 'STAGE', project: null }];
+  await assert.rejects(create({ label: 'Stage', type: 'Text' }), /already exists/);
+});
+
+test('automation rules are validated', () => {
+  const rule = (actions, trigger = { type: 'status_changed', value: 'Done' }) => validateAutomation({ name: 'R', trigger, actions });
+  assert.equal(rule([{ type: 'set_priority', value: 'High' }]), null);
+  assert.match(rule([]), /at least one/);
+  assert.match(rule([{ type: 'set_status', value: 'Nope' }]), /valid status/);
+  assert.match(rule([{ type: 'notify_contact', value: 'x' }]), /contact/);
+  assert.match(rule([{ type: 'set_due_in_days', value: '-2' }]), /whole number/);
+  assert.match(rule([{ type: 'archive' }], { type: 'other' }), /when/);
+});
+
+const automationSetup = (t, rules, taskFields = {}) => {
+  Object.defineProperty(mongoose.connection, 'readyState', { value: 1, configurable: true });
+  t.after(() => { delete mongoose.connection.readyState; });
+  const log = { emails: [], assigned: [], ruleUpdates: [], created: [], childUpdates: [], saves: 0 };
+  const task = {
+    _id: id(), title: 'Fix <b>login', taskKey: 'TASK-1', status: 'Done', priority: 'Low', project: null, creator: id(),
+    groupTitle: 'General Tasks', assignedContact: null, async save() { log.saves += 1; }, ...taskFields
+  };
+  t.mock.method(Automation, 'find', () => chain(rules.map((rule) => ({
+    _id: id(), name: 'Rule', project: null, activeSince: new Date('2026-12-01'), ...rule
+  }))));
+  t.mock.method(Automation, 'updateOne', async (filter, update) => { log.ruleUpdates.push(update); });
+  t.mock.method(Task, 'findById', () => chain(task));
+  t.mock.method(Task, 'updateMany', async (filter, update) => { log.childUpdates.push(update); });
+  t.mock.method(Task, 'countDocuments', async () => 0);
+  t.mock.method(Task, 'exists', async () => null);
+  t.mock.method(Task, 'create', async (data) => { log.created.push(data); return data; });
+  t.mock.method(TaskEvent, 'logEvent', async () => {});
+  t.mock.method(emailService, 'sendEmail', async (message) => { log.emails.push(message); return { success: true }; });
+  t.mock.method(taskAssignmentNotificationService, 'enqueue', async (_task, contact) => { log.assigned.push(contact); });
+  t.mock.method(taskAssignmentEmailService, 'enqueue', async () => {});
+  return { log, task };
+};
+const onDone = { type: 'status_changed', value: 'Done' };
+
+test('only matching rules run, and one rule can do several things', async (t) => {
+  const { log, task } = automationSetup(t, [
+    { trigger: onDone, actions: [{ type: 'move_to_group', value: 'Completed' }, { type: 'set_priority', value: 'High' }, { type: 'add_subitem', value: 'Send invoice' }] },
+    { trigger: { type: 'status_changed', value: 'Stuck' }, actions: [{ type: 'archive', value: '' }] },
+    { trigger: onDone, project: id(), actions: [{ type: 'archive', value: '' }] }
+  ]);
+  const { ran } = await runAutomations('status_changed', task, { actorId: admin._id, value: 'Done' });
+  assert.equal(ran, 1);
+  assert.equal(task.groupTitle, 'Completed');
+  assert.equal(task.priority, 'High');
+  assert.equal(task.isArchived, undefined);
+  assert.equal(log.created[0].title, 'Send invoice');
+  assert.equal(String(log.created[0].parentTask), String(task._id));
+});
+
+test('a new task keeps its person, and an unassigned one is assigned and told', async (t) => {
+  const contact = { _id: id(), fullName: 'Sana', whatsappNumber: '', email: 'sana@pixx.test-mail.com' };
+  const { log, task } = automationSetup(t, [{ trigger: { type: 'task_created', value: '' }, actions: [{ type: 'assign_contact', value: String(contact._id) }] }]);
+  t.mock.method(Contact, 'findOne', async () => contact);
+  await runAutomations('task_created', task);
+  assert.equal(task.assignedContact, contact._id);
+  assert.ok(task.contactAssignmentId);
+  assert.deepEqual(log.assigned, [contact]);
+  task.assignedContact = id();
+  await runAutomations('task_created', task);
+  assert.equal(log.assigned.length, 1);
+});
+
+test('messages are escaped, and delivery problems are recorded on the rule', async (t) => {
+  const boss = { _id: id(), fullName: 'Boss', whatsappNumber: '', email: 'boss@pixx.test-mail.com' };
+  const { log, task } = automationSetup(t, [{ trigger: onDone, actions: [{ type: 'notify_contact', value: String(boss._id) }] }]);
+  t.mock.method(Contact, 'findOne', async () => boss);
+  await (await runAutomations('status_changed', task, { value: 'Done' })).sending;
+  assert.equal(log.emails[0].to, boss.email);
+  assert.ok(!log.emails[0].html.includes('<b>login'));
+  emailService.sendEmail.mock.mockImplementation(async () => ({ success: false, error: 'SMTP down' }));
+  await (await runAutomations('status_changed', task, { value: 'Done' })).sending;
+  assert.match(log.ruleUpdates.at(-1).$set.lastError, /SMTP down/);
+});
+
+test('a broken rule is recorded and never fails the user\'s change', async (t) => {
+  const { log, task } = automationSetup(t, [{ trigger: onDone, actions: [{ type: 'assign_contact', value: String(id()) }] }]);
+  t.mock.method(Contact, 'findOne', async () => null);
+  await runAutomations('status_changed', task, { value: 'Done' });
+  assert.equal(log.saves, 0);
+  assert.match(log.ruleUpdates[0].$set.lastError, /missing or inactive/);
+});
+
+test('an overdue rule runs once per task and skips tasks late before it existed', async (t) => {
+  const { log, task } = automationSetup(t, [{ trigger: { type: 'overdue', value: '' }, actions: [{ type: 'set_priority', value: 'Urgent' }] }], { status: 'To Do' });
+  let filter;
+  let claimed = false;
+  t.mock.method(Task, 'find', (query) => { filter = query; return chain([{ _id: task._id }]); });
+  t.mock.method(Task, 'updateOne', async () => { const modifiedCount = claimed ? 0 : 1; claimed = true; return { modifiedCount }; });
+  const now = new Date('2026-12-20T09:00:00Z');
+  assert.equal(await runOverdueAutomations(now), 1);
+  assert.equal(await runOverdueAutomations(now), 0);
+  assert.equal(task.priority, 'Urgent');
+  assert.equal(log.saves, 1);
+  assert.equal(filter.dueDate.$lte.toISOString(), '2026-12-19T09:00:00.000Z');
+  assert.equal(filter.dueDate.$gte.toISOString(), '2026-11-30T00:00:00.000Z');
+});
+
+test('bulk edits report the tasks that failed', async (t) => {
+  const good = String(id());
+  const bad = String(id());
+  t.mock.method(Task, 'updateMany', async () => {});
+  t.mock.method(TaskEvent, 'logEvent', async () => {});
+  t.mock.method(Task, 'findById', (value) => chain(value === good ? { _id: good, async save() {} } : null));
+  const { body } = await call(boardController.bulkUpdate, { body: { ids: [good, bad, good], changes: { isArchived: true } } });
+  assert.equal(body.data.updated, 1);
+  assert.equal(body.data.failed[0].id, bad);
+  await assert.rejects(call(boardController.bulkUpdate, { body: { ids: [good], changes: { creator: 'x' } } }), /one change/);
+  await assert.rejects(call(boardController.bulkUpdate, { body: { ids: [{ $ne: null }], changes: { status: 'Done' } } }), /Select between/);
+});
+
+test('subitems take the board and group of their parent and stop at one level', async (t) => {
+  const parent = { _id: id(), project: null, groupTitle: 'Website', parentTask: null };
+  let created;
+  t.mock.method(Task, 'findById', () => chain(created ? { ...created, assignees: [], creator: admin, toJSON() { return {}; } } : parent));
+  t.mock.method(Task, 'countDocuments', async () => 0);
+  t.mock.method(Task, 'exists', async () => null);
+  t.mock.method(Task, 'create', async (data) => { created = { ...data, _id: id() }; return created; });
+  t.mock.method(TaskEvent, 'logEvent', async () => {});
+  t.mock.method(User, 'findById', async () => null);
+  t.mock.method(notificationService, 'dispatch', async () => {});
+  const request = { body: { title: 'Step 1', parentTask: String(parent._id), assignee: null } };
+  assert.equal((await call(taskController.createTask, request)).code, 201);
+  assert.equal(created.parentTask, parent._id);
+  assert.equal(created.groupTitle, 'Website');
+  created = null;
+  parent.parentTask = id();
+  await assert.rejects(call(taskController.createTask, request), /cannot have its own/);
+});
+
+test('changing the due date allows new reminders', async () => {
+  const task = Task.hydrate({ _id: id(), title: 'A', taskKey: 'T-1', creator: id(), dueDate: new Date('2026-12-01'), overdueAlertSent: true });
+  task.dueDate = new Date('2026-12-30');
+  await new Promise((resolve, reject) => Task.schema.s.hooks.execPre('save', task, [], (error) => (error ? reject(error) : resolve())));
+  assert.equal(task.overdueAlertSent, false);
+  assert.deepEqual([...task.overdueAutomations], []);
+});

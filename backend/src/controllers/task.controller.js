@@ -11,9 +11,28 @@ import { socketService } from '../services/socket.service.js';
 import { taskAssignmentNotificationService } from '../services/taskAssignmentNotification.service.js';
 import { taskAssignmentEmailService } from '../services/taskAssignmentEmail.service.js';
 import { notifyAssignedContact } from '../services/assignmentNotifier.service.js';
+import { runAutomations } from '../services/automation.service.js';
 import { sendWhatsAppTaskNotification } from '../services/whatsappService.js';
 import { buildCsvString } from '../utils/csv.js';
 import { AppError } from '../middleware/errorHandler.js';
+
+const escapeRegex = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** Number of subitems, and how many are done, for each parent task. */
+const countSubitems = async (taskIds) => {
+  if (!taskIds.length) return new Map();
+  const counts = await Task.aggregate([
+    { $match: { parentTask: { $in: taskIds }, isArchived: false } },
+    {
+      $group: {
+        _id: '$parentTask',
+        total: { $sum: 1 },
+        done: { $sum: { $cond: [{ $eq: ['$status', TASK_STATUSES.DONE] }, 1, 0] } }
+      }
+    }
+  ]);
+  return new Map(counts.map(({ _id, total, done }) => [_id.toString(), { total, done }]));
+};
 
 export const taskController = {
   /**
@@ -61,9 +80,20 @@ export const taskController = {
         query.assignedContact = req.query.contactId;
       }
 
+      // Subitems are shown under their parent, not as separate rows
+      const topLevelOnly = req.query.topLevel === 'true';
+      if (req.query.parent) {
+        if (!mongoose.isValidObjectId(req.query.parent)) {
+          return next(new AppError('Invalid parent task.', 400));
+        }
+        query.parentTask = req.query.parent;
+      } else if (topLevelOnly) {
+        query.parentTask = null;
+      }
+
       // Search by title or taskKey or description
       if (req.query.search) {
-        const regex = new RegExp(req.query.search.trim(), 'i');
+        const regex = new RegExp(escapeRegex(req.query.search).trim(), 'i');
         query.$or = [{ title: regex }, { taskKey: regex }, { description: regex }];
       }
 
@@ -155,11 +185,15 @@ export const taskController = {
           .limit(limit),
         Task.countDocuments(query)
       ]);
+      const subitems = topLevelOnly ? await countSubitems(tasks.map((t) => t._id)) : new Map();
 
       res.status(200).json({
         status: 'success',
         data: {
-          tasks: tasks.map((t) => t.toJSON()),
+          tasks: tasks.map((t) => ({
+            ...t.toJSON(),
+            ...(topLevelOnly ? { subitems: subitems.get(t._id.toString()) || { total: 0, done: 0 } } : {})
+          })),
           pagination: {
             page,
             limit,
@@ -376,7 +410,9 @@ export const taskController = {
     const {
       title,
       description,
-      project: projectId,
+      project: requestedProjectId,
+      parentTask: parentTaskId,
+      groupTitle,
       contactId,
       idempotencyKey,
       assignee,
@@ -387,8 +423,8 @@ export const taskController = {
       dueDate
     } = req.body;
 
-    if (!title || !projectId) {
-      return next(new AppError('Task title and project reference are required.', 400));
+    if (typeof title !== 'string' || !title.trim()) {
+      return next(new AppError('Task title is required.', 400));
     }
     if (idempotencyKey !== undefined &&
         (typeof idempotencyKey !== 'string' || idempotencyKey.length < 8 || idempotencyKey.length > 128)) {
@@ -422,6 +458,15 @@ export const taskController = {
           });
         }
       }
+
+      let parent = null;
+      if (parentTaskId) {
+        parent = mongoose.isValidObjectId(parentTaskId) ? await Task.findById(parentTaskId) : null;
+        if (!parent || parent.isArchived) return next(new AppError('Parent task not found.', 404));
+        if (parent.parentTask) return next(new AppError('A subitem cannot have its own subitems.', 400));
+      }
+      const projectId = parent ? parent.project : requestedProjectId;
+      const taskGroup = parent?.groupTitle || (typeof groupTitle === 'string' && groupTitle.trim().slice(0, 80));
 
       let project = null;
       if (projectId && mongoose.isValidObjectId(projectId)) {
@@ -488,6 +533,8 @@ export const taskController = {
         title: title.trim(),
         description: (description || '').trim(),
         project: project?._id || null,
+        ...(parent ? { parentTask: parent._id } : {}),
+        ...(taskGroup ? { groupTitle: taskGroup } : {}),
         taskKey,
         creator: req.user._id,
         ...(idempotencyKey ? { creationRequestId: idempotencyKey } : {}),
@@ -551,6 +598,7 @@ export const taskController = {
         console.info(`[TASK_ASSIGNMENT] Queuing WhatsApp notification for contact ${assignedContact.fullName}.`);
         await notifyAssignedContact(populated, assignedContact);
       }
+      if (!parent) await runAutomations('task_created', task, { actorId: req.user._id });
 
       res.status(201).json({
         status: 'success',
@@ -607,6 +655,7 @@ export const taskController = {
       priority,
       startDate,
       dueDate,
+      groupTitle,
       customFields
     } = req.body;
 
@@ -686,6 +735,7 @@ export const taskController = {
             details: { previousValue: prevStatus, newValue: task.status }
           });
           await notificationService.notifyTaskStatusChanged(task, req.user, prevStatus, task.status);
+          await runAutomations('status_changed', task, { actorId: req.user._id, value: task.status });
         }
         const newStartDate = task.startDate ? task.startDate.toISOString().split('T')[0] : null;
         if (startDate !== undefined && newStartDate !== prevStartDate) {
@@ -742,6 +792,8 @@ export const taskController = {
         task.status = status;
         task.completedAt = status === TASK_STATUSES.DONE ? (task.completedAt || new Date()) : null;
       }
+
+      if (typeof groupTitle === 'string' && groupTitle.trim()) task.groupTitle = groupTitle.trim().slice(0, 80);
 
       if (priority && Object.values(TASK_PRIORITIES).includes(priority)) {
         task.priority = priority;
@@ -885,6 +937,7 @@ export const taskController = {
       // Dispatch relevant notification triggers
       if (status && task.status !== prevStatus) {
         await notificationService.notifyTaskStatusChanged(populated, req.user, prevStatus, task.status);
+        await runAutomations('status_changed', task, { actorId: req.user._id, value: task.status });
       }
 
       if (dueDate !== undefined && newDueDate !== prevDueDate) {
@@ -966,6 +1019,7 @@ export const taskController = {
           (task.assignees || []).map((a) => a.toString()),
           { type: 'STATUS_CHANGED', taskId: task._id, status }
         );
+        await runAutomations('status_changed', task, { actorId: req.user._id, value: status });
       }
 
       res.status(200).json({
@@ -1004,6 +1058,7 @@ export const taskController = {
 
       task.isArchived = isArchived;
       await task.save();
+      if (!task.parentTask) await Task.updateMany({ parentTask: task._id }, { $set: { isArchived } });
 
       await TaskEvent.logEvent({
         task: task._id,
@@ -1156,7 +1211,7 @@ export const taskController = {
       }
 
       if (req.query.search) {
-        const regex = new RegExp(req.query.search.trim(), 'i');
+        const regex = new RegExp(escapeRegex(req.query.search).trim(), 'i');
         query.$or = [{ title: regex }, { taskKey: regex }, { description: regex }];
       }
 

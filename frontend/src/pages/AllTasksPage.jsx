@@ -17,10 +17,12 @@ import { taskService } from '../services/taskService';
 import { socketService } from '../services/socket';
 import { projectService } from '../services/projectService';
 import { contactService } from '../services/contactService';
+import { boardService } from '../services/boardService';
 import { userService } from '../services/userService';
 import { useToast } from '../hooks/useToast';
 import { useAuth } from '../hooks/useAuth';
 import { isTaskOverdue, formatDate } from '../utils/date';
+import { STATUS_OPTIONS } from '../utils/taskOptions';
 import { formatWhatsAppNumber } from '../utils/phone';
 import {
   ListTodo,
@@ -80,7 +82,7 @@ export const AllTasksPage = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [page, setPage] = useState(1);
-  const [limit, setLimit] = useState(20);
+  const [limit, setLimit] = useState(50);
   const [totalTasks, setTotalTasks] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
 
@@ -92,7 +94,7 @@ export const AllTasksPage = () => {
   const [contactFilter, setContactFilter] = useState('');
   const [dueDateFrom, setDueDateFrom] = useState('');
   const [dueDateTo, setDueDateTo] = useState('');
-  const [groupBy, setGroupBy] = useState('none'); // 'none' | 'status' | 'priority' | 'groupTitle'
+  const [groupBy, setGroupBy] = useState('groupTitle'); // 'none' | 'status' | 'priority' | 'groupTitle'
 
   // Sorting
   const [sortBy, setSortBy] = useState('createdAt');
@@ -102,6 +104,7 @@ export const AllTasksPage = () => {
   const [projects, setProjects] = useState([]);
   const [users, setUsers] = useState([]);
   const [contacts, setContacts] = useState([]);
+  const [columns, setColumns] = useState([]);
   const [contactSearch, setContactSearch] = useState('');
   const [isQuickContactOpen, setIsQuickContactOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -157,30 +160,104 @@ export const AllTasksPage = () => {
       } else {
         await taskService.updateTask(task._id, changes);
       }
-      await fetchTasks();
-      toast.success('Task updated.');
+      await fetchTasks({ quiet: true });
     } catch (err) {
       setTasks(previousTasks);
       toast.error(err.message || 'Could not update task.');
     }
   };
 
-  const handleBoardQuickCreate = async (projectId, title) => {
-    resetForm();
-    setFormProject(projectId);
-    setFormTitle(title);
-    setIsCreateModalOpen(true);
+  const handleBoardQuickCreate = async (title, placement) => {
+    try {
+      await taskService.createTask({
+        title,
+        project: projectFilter || undefined,
+        assignee: null,
+        idempotencyKey: globalThis.crypto.randomUUID(),
+        ...placement
+      });
+      await fetchTasks({ quiet: true });
+      return true;
+    } catch (err) {
+      toast.error(err.message || 'Could not add the task.');
+      return false;
+    }
   };
 
+  const handleSetField = async (task, column, value) => {
+    const withValue = (fields = [], next) => [...fields.filter((field) => field.key !== column.key), { key: column.key, label: column.label, type: column.type, value: next }];
+    const previous = task.customFields?.find((field) => field.key === column.key)?.value ?? null;
+    const show = (next) => setTasks((current) => current.map((item) =>
+      item._id === task._id ? { ...item, customFields: withValue(item.customFields, next) } : item));
+    show(value);
+    try {
+      await boardService.setField(task._id, column.key, value);
+    } catch (err) {
+      show(previous);
+      toast.error(err.message || 'Could not save this cell.');
+    }
+  };
+
+  const handleCreateColumn = async (column) => {
+    try {
+      const res = await boardService.createColumn(column);
+      setColumns((current) => [...current, res.data.column]);
+      return true;
+    } catch (err) {
+      toast.error(err.message || 'Could not add the column.');
+      return false;
+    }
+  };
+
+  const handleDeleteColumn = async (column) => {
+    if (!window.confirm(`Delete the column "${column.label}"? Its values on every task will be permanently deleted.`)) return;
+    try {
+      await boardService.deleteColumn(column._id);
+      setColumns((current) => current.filter((item) => item._id !== column._id));
+    } catch (err) {
+      toast.error(err.message || 'Could not delete the column.');
+    }
+  };
+
+  const handleBulkUpdate = async (ids, changes) => {
+    try {
+      const { data } = await boardService.bulkUpdate(ids, changes);
+      if (data.failed.length) toast.error(`${data.updated} updated, ${data.failed.length} failed: ${data.failed[0].message}`);
+      else toast.success(`${data.updated} ${data.updated === 1 ? 'task' : 'tasks'} updated.`);
+      await fetchTasks({ quiet: true });
+      return true;
+    } catch (err) {
+      toast.error(err.message || 'Could not update the selected tasks.');
+      return false;
+    }
+  };
+
+  const handleRenameGroup = async (from, to) => {
+    try {
+      await boardService.renameGroup(from, to, projectFilter);
+      await fetchTasks({ quiet: true });
+      return true;
+    } catch (err) {
+      toast.error(err.message || 'Could not rename the group.');
+      return false;
+    }
+  };
+
+  const handleSubitemCount = (taskId, subitems) => setTasks((current) =>
+    current.map((item) => (item._id === taskId ? { ...item, subitems } : item)));
+
   // Fetch Tasks with Server-side Pagination & Filters
-  const fetchTasks = useCallback(async () => {
-    setLoading(true);
+  // A quiet refresh keeps the board, its open rows and the typing position on screen.
+  const fetchTasks = useCallback(async ({ quiet = false } = {}) => {
+    if (!quiet) setLoading(true);
     setError(null);
     try {
       const res = await taskService.getTasks({
         page,
         limit: viewMode === 'kanban' || viewMode === 'timeline' ? 100 : limit,
         search: search.trim() || undefined,
+        // A search also finds matching subitems
+        topLevel: search.trim() ? undefined : true,
         status: statusFilter || undefined,
         priority: priorityFilter || undefined,
         project: projectFilter || undefined,
@@ -217,7 +294,22 @@ export const AllTasksPage = () => {
       .getUsers({ status: 'active' })
       .then((res) => setUsers(res.data.users || []))
       .catch(() => {});
-  }, [toast]);
+    boardService
+      .getColumns()
+      .then(async (res) => {
+        const shared = res.data.columns || [];
+        setColumns(shared);
+        // Columns used to live only in this browser: share them once with the whole team.
+        const local = JSON.parse(localStorage.getItem('pixx_task_custom_columns') || '[]');
+        if (!canManage || !local.length) return;
+        for (const column of local.filter((item) => !shared.some((existing) => existing.key === item.key))) {
+          const created = await boardService.createColumn(column).catch((err) => { if (err.status === 409) return null; throw err; });
+          if (created) setColumns((current) => [...current, created.data.column]);
+        }
+        localStorage.removeItem('pixx_task_custom_columns');
+      })
+      .catch(() => {});
+  }, [toast, canManage]);
 
   useEffect(() => {
     fetchTasks();
@@ -240,7 +332,7 @@ export const AllTasksPage = () => {
 
     const handleIncomingTask = (task) => {
       console.log('📥 [FRONTEND_SOCKET] Incoming task received:', task);
-      if (!task?._id) return;
+      if (!task?._id || task.parentTask) return;
 
       const createdProjectId = task.project?._id || task.project;
       if (projectFilter && createdProjectId && createdProjectId.toString() !== projectFilter.toString()) {
@@ -273,13 +365,13 @@ export const AllTasksPage = () => {
     setContactFilter('');
     setDueDateFrom('');
     setDueDateTo('');
-    setGroupBy('none');
+    setGroupBy('groupTitle');
     setPage(1);
     setSearchParams({});
   };
 
   const hasActiveFilters = Boolean(
-    search || statusFilter || priorityFilter || projectFilter || contactFilter || dueDateFrom || dueDateTo || groupBy !== 'none'
+    search || statusFilter || priorityFilter || projectFilter || contactFilter || dueDateFrom || dueDateTo || groupBy !== 'groupTitle'
   );
 
   // Fast Kanban status transition with rollback
@@ -348,7 +440,7 @@ export const AllTasksPage = () => {
     setCreationRequestId(globalThis.crypto.randomUUID());
     setFormTitle('');
     setFormDesc('');
-    setFormProject(projects[0]?._id || '');
+    setFormProject(projectFilter);
     setAssignee('');
     setContactId('');
     setContactSearch('');
@@ -516,6 +608,15 @@ export const AllTasksPage = () => {
         </div>
 
         <div className="toolbar-filters-wrap">
+          <select
+            className="filter-select"
+            value={projectFilter}
+            onChange={(e) => { setProjectFilter(e.target.value); setPage(1); }}
+            aria-label="Choose a board"
+          >
+            <option value="">All boards</option>
+            {projects.map((project) => <option key={project._id} value={project._id}>{project.name}</option>)}
+          </select>
 
 
           {/* Status Filter */}
@@ -526,12 +627,7 @@ export const AllTasksPage = () => {
             aria-label="Filter by status"
           >
             <option value="">All Statuses</option>
-            <option value="Backlog">Backlog</option>
-            <option value="To Do">To Do</option>
-            <option value="In Progress">In Progress</option>
-            <option value="Blocked">Blocked</option>
-            <option value="In Review">In Review</option>
-            <option value="Done">Done</option>
+            {STATUS_OPTIONS.map((option) => <option key={option.value}>{option.value}</option>)}
           </select>
 
           {/* Priority Filter */}
@@ -561,7 +657,7 @@ export const AllTasksPage = () => {
               <option value="none">Group: None</option>
               <option value="status">Group: Status</option>
               <option value="priority">Group: Priority</option>
-              <option value="groupTitle">Group: WhatsApp group</option>
+              <option value="groupTitle">Group: Board groups</option>
             </select>
           )}
 
@@ -661,10 +757,13 @@ export const AllTasksPage = () => {
             onUpdateTask={handleBoardTaskUpdate}
             onQuickCreate={handleBoardQuickCreate}
             onDeleteTask={handleDeleteTask}
-            onSelectProject={(projectId) => {
-              setProjectFilter(projectId);
-              setPage(1);
-            }}
+            columns={columns.filter((column) => !column.project || column.project === projectFilter)}
+            onCreateColumn={handleCreateColumn}
+            onDeleteColumn={handleDeleteColumn}
+            onSetField={handleSetField}
+            onBulkUpdate={handleBulkUpdate}
+            onRenameGroup={handleRenameGroup}
+            onSubitemCount={handleSubitemCount}
             selectedProjectId={projectFilter}
             contactFilter={contactFilter}
             onFilterContact={(assignedContactId) => {

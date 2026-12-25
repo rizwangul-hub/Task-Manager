@@ -19,19 +19,13 @@ import {
   X
 } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
+import BoardBulkBar from './BoardBulkBar';
+import BoardColumnManager from './BoardColumnManager';
+import BoardCustomCell from './BoardCustomCell';
+import BoardGroupSummary from './BoardGroupSummary';
+import SubitemRows from './SubitemRows';
+import { DEFAULT_GROUP, PRIORITY_OPTIONS, STATUS_OPTIONS } from '../../utils/taskOptions';
 import { formatWhatsAppNumber } from '../../utils/phone';
-
-const STATUS_OPTIONS = [
-  { label: 'Backlog', value: 'Backlog', color: 'gray' },
-  { label: 'To Do', value: 'To Do', color: 'blue' },
-  { label: 'Working on it', value: 'Working on it', color: 'orange' },
-  { label: 'In Progress', value: 'In Progress', color: 'orange' },
-  { label: 'Stuck', value: 'Stuck', color: 'red' },
-  { label: 'Blocked', value: 'Blocked', color: 'red' },
-  { label: 'In Review', value: 'In Review', color: 'purple' },
-  { label: 'Applied', value: 'Applied', color: 'purple' },
-  { label: 'Done', value: 'Done', color: 'green' }
-];
 
 const GROUP_COLORS = ['pink', 'green', 'purple', 'blue', 'orange'];
 
@@ -50,13 +44,19 @@ const TaskBoard = ({
   onUpdateTask,
   onQuickCreate,
   onDeleteTask,
-  onSelectProject,
   selectedProjectId,
   contactFilter,
   onFilterContact,
   sortBy,
   sortOrder,
-  onChangeSort
+  onChangeSort,
+  columns,
+  onCreateColumn,
+  onDeleteColumn,
+  onSetField,
+  onBulkUpdate,
+  onRenameGroup,
+  onSubitemCount
 }) => {
   const { canManageBoard, canEditTask } = useAuth();
   const canManage = canManageBoard();
@@ -96,15 +96,9 @@ const TaskBoard = ({
   const [emptyCreateTitle, setEmptyCreateTitle] = useState('');
   const [selectedTaskIds, setSelectedTaskIds] = useState([]);
   const [columnsOpen, setColumnsOpen] = useState(false);
-  const [customColumns, setCustomColumns] = useState(() => {
-    try {
-      return JSON.parse(localStorage.getItem('pixx_task_custom_columns') || '[]');
-    } catch {
-      return [];
-    }
-  });
-  const [newColumnName, setNewColumnName] = useState('');
-  const [newColumnType, setNewColumnType] = useState('Text');
+  const [expandedTaskIds, setExpandedTaskIds] = useState([]);
+  const [newGroups, setNewGroups] = useState([]);
+  const customColumns = columns;
 
   const groups = useMemo(() => {
     const result = new Map();
@@ -116,8 +110,14 @@ const TaskBoard = ({
       if (!result.has(title)) result.set(title, []);
       result.get(title).push(task);
     });
+    if (groupBy === 'groupTitle') {
+      newGroups.forEach((title) => { if (!result.has(title)) result.set(title, []); });
+    }
     return [...result.entries()];
-  }, [tasks, groupBy]);
+  }, [tasks, groupBy, newGroups]);
+  const groupNames = [...new Set([DEFAULT_GROUP, ...tasks.map((task) => task.groupTitle || DEFAULT_GROUP), ...newGroups])];
+  // A task that left the page through a filter must not be edited by mistake.
+  const selectedIds = selectedTaskIds.filter((id) => tasks.some((task) => task._id === id));
 
   const toggleSelected = (taskId) => {
     setSelectedTaskIds((selected) =>
@@ -134,27 +134,35 @@ const TaskBoard = ({
     await onUpdateTask(task, { title });
   };
 
-  const startQuickCreate = (groupTitle, groupTasks) => {
-    const projectId = groupTasks[0]?.project?._id || groupTasks[0]?.project ||
-      projects.find((project) => project.name === groupTitle)?._id ||
-      (projects.length === 1 ? projects[0]._id : '');
-    if (!projectId) {
-      onSelectProject('');
-      setQuickCreateGroup(groupTitle);
-      setQuickCreateTitle('');
-      return;
-    }
+  const startQuickCreate = (groupTitle) => {
     setQuickCreateGroup(groupTitle);
     setQuickCreateTitle('');
   };
 
-  const submitQuickCreate = async (event, groupTitle, groupTasks) => {
+  const submitQuickCreate = async (event, groupTitle) => {
     event.preventDefault();
-    if (!quickCreateTitle.trim()) return;
-    const projectId = groupTasks[0]?.project?._id || groupTasks[0]?.project || null;
-    await onQuickCreate(projectId, quickCreateTitle.trim());
-    setQuickCreateTitle('');
-    setQuickCreateGroup(null);
+    const title = quickCreateTitle.trim();
+    if (!title) return;
+    const placement = {};
+    if (groupBy === 'groupTitle') placement.groupTitle = groupTitle;
+    if (groupBy === 'status') placement.status = groupTitle;
+    if (groupBy === 'priority') placement.priority = groupTitle;
+    if (await onQuickCreate(title, placement)) setQuickCreateTitle('');
+  };
+
+  const addGroup = () => {
+    const name = window.prompt('Name of the new group')?.trim().slice(0, 80);
+    if (!name) return;
+    setNewGroups((current) => [...new Set([...current, name])]);
+    startQuickCreate(name);
+  };
+
+  const renameGroup = async (title) => {
+    const name = window.prompt('New name for this group', title)?.trim().slice(0, 80);
+    if (!name || name === title) return;
+    if (await onRenameGroup(title, name)) {
+      setNewGroups((current) => current.map((item) => (item === title ? name : item)));
+    }
   };
 
   const addableColumns = [
@@ -166,35 +174,12 @@ const TaskBoard = ({
     ['key', 'Task ID', AlignLeft]
   ];
 
-  const addCustomColumn = (event) => {
-    event.preventDefault();
-    const label = newColumnName.trim();
-    if (!label || customColumns.some((column) => column.label.toLowerCase() === label.toLowerCase())) return;
-    const column = {
-      key: `custom_${Date.now().toString(36)}`,
-      label,
-      type: newColumnType
-    };
-    const nextColumns = [...customColumns, column];
-    setCustomColumns(nextColumns);
-    localStorage.setItem('pixx_task_custom_columns', JSON.stringify(nextColumns));
-    setNewColumnName('');
-  };
-
-  const saveCustomField = (task, column, value) => {
-    const fields = task.customFields || [];
-    const nextFields = fields.some((field) => field.key === column.key)
-      ? fields.map((field) => field.key === column.key ? { ...field, value } : field)
-      : [...fields, { ...column, value }];
-    void onUpdateTask(task, { customFields: nextFields });
-  };
-
   return (
     <div className="monday-board-layout">
       <section className="monday-board" aria-label="Task board">
         <div className="board-toolbar">
           <div className="board-toolbar-title">
-            <h2>Task workspace</h2>
+            <h2>{projects.find((project) => project._id === selectedProjectId)?.name || 'All boards'}</h2>
             <span>{tasks.length} tasks</span>
           </div>
           <div className="board-toolbar-actions">
@@ -232,37 +217,36 @@ const TaskBoard = ({
                     <Icon size={14} /> {label}
                   </label>
                 ))}
-                {canManage && <form className="board-add-column-form" onSubmit={addCustomColumn}>
-                  <input
-                    aria-label="Custom column name"
-                    placeholder="New column name"
-                    value={newColumnName}
-                    onChange={(event) => setNewColumnName(event.target.value)}
+                {canManage && (
+                  <BoardColumnManager
+                    columns={customColumns}
+                    selectedProject={projects.find((project) => project._id === selectedProjectId)}
+                    onCreate={onCreateColumn}
+                    onDelete={onDeleteColumn}
                   />
-                  <select aria-label="Custom column type" value={newColumnType} onChange={(event) => setNewColumnType(event.target.value)}>
-                    <option>Text</option>
-                    <option>Number</option>
-                    <option>Date</option>
-                  </select>
-                  <button type="submit" disabled={!newColumnName.trim()}><Plus size={14} /> Add</button>
-                </form>}
+                )}
               </div>
             )}
           </div>
         </div>
 
-        {selectedTaskIds.length > 0 && (
-          <div className="board-selection-bar">
-            {selectedTaskIds.length} selected
-            <button type="button" onClick={() => setSelectedTaskIds([])}>Clear selection</button>
-          </div>
+        {selectedIds.length > 0 && canManage && (
+          <BoardBulkBar
+            count={selectedIds.length}
+            contacts={contacts}
+            groupNames={groupNames}
+            onApply={async (changes) => {
+              if (await onBulkUpdate(selectedIds, changes)) setSelectedTaskIds([]);
+            }}
+            onClear={() => setSelectedTaskIds([])}
+          />
         )}
 
         <div className="board-groups">
           {groups.map(([groupTitle, groupTasks], groupIndex) => {
             const isCollapsed = Boolean(collapsedGroups[groupTitle]);
-            const groupProjectId = groupTasks[0]?.project?._id || groupTasks[0]?.project ||
-              projects.find((project) => project.name === groupTitle)?._id || '';
+            const columnCount = 3 + customColumns.length +
+              ['assignees', 'status', 'priority', 'dueDate', 'timeSpent', 'key'].filter((key) => visibleCols[key]).length;
             return (
               <section className={`board-group group-color-${GROUP_COLORS[groupIndex % GROUP_COLORS.length]}`} key={groupTitle}>
                 <header className="board-group-header">
@@ -275,10 +259,14 @@ const TaskBoard = ({
                     {isCollapsed ? <ChevronRight size={17} /> : <ChevronDown size={17} />}
                   </button>
                   <span className="group-color-marker" />
-                  <h3>{groupTitle}</h3>
+                  <h3>
+                    {canManage && groupBy === 'groupTitle'
+                      ? <button type="button" className="board-group-name" title="Rename group" onClick={() => renameGroup(groupTitle)}>{groupTitle}</button>
+                      : groupTitle}
+                  </h3>
                   <span className="board-group-count">{groupTasks.length}</span>
                   {canManage && (
-                    <button type="button" className="group-add-button" onClick={() => startQuickCreate(groupTitle, groupTasks)}>
+                    <button type="button" className="group-add-button" onClick={() => startQuickCreate(groupTitle)}>
                       <Plus size={15} /> Add task
                     </button>
                   )}
@@ -313,12 +301,28 @@ const TaskBoard = ({
                           const assignedContact = task.assignedContact;
                           const popoverId = openPopover?.taskId === task._id ? openPopover.type : null;
                           return (
-                            <tr key={task._id} className={selectedTaskIds.includes(task._id) ? 'is-selected' : ''}>
+                            <React.Fragment key={task._id}>
+                            <tr className={selectedTaskIds.includes(task._id) ? 'is-selected' : ''}>
                               <td className="board-check-column">
                                 <input type="checkbox" checked={selectedTaskIds.includes(task._id)} aria-label={`Select ${task.title}`} onChange={() => toggleSelected(task._id)} />
                               </td>
                               <td className="board-task-column">
                                 <div className="board-task-cell">
+                                  {!task.parentTask && (
+                                    <button
+                                      type="button"
+                                      className="board-subitem-toggle"
+                                      aria-expanded={expandedTaskIds.includes(task._id)}
+                                      aria-label={`Subitems of ${task.title}`}
+                                      title="Subitems"
+                                      onClick={() => setExpandedTaskIds((current) => current.includes(task._id)
+                                        ? current.filter((id) => id !== task._id)
+                                        : [...current, task._id])}
+                                    >
+                                      {expandedTaskIds.includes(task._id) ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                                      {task.subitems?.total > 0 && `${task.subitems.done}/${task.subitems.total}`}
+                                    </button>
+                                  )}
                                   {editingTaskId === task._id && canManage ? (
                                     <input
                                       autoFocus
@@ -427,7 +431,7 @@ const TaskBoard = ({
                                     >
                                       <div className="board-popover-title">Assign contact</div>
                                       <div className="board-assignee-search"><Search size={14} /><input autoFocus placeholder="Search contacts" value={contactSearch} onChange={(event) => setContactSearch(event.target.value)} /></div>
-                                      <p>The contact will receive a WhatsApp assignment notification.</p>
+                                      <p>The contact will be told by WhatsApp, and by email if they have an address.</p>
                                       <div className="board-assignee-list">
                                         {contacts.filter((contact) => contact.isActive &&
                                           `${contact.fullName} ${contact.whatsappNumber}`.toLowerCase().includes(contactSearch.toLowerCase())
@@ -500,39 +504,32 @@ const TaskBoard = ({
                                   )}
                                 </td>
                               )}
-                              {visibleCols.priority && <td><span className={`board-priority priority-${(task.priority || 'Medium').toLowerCase()}`}>{task.priority || 'Medium'}</span></td>}
+                              {visibleCols.priority && <td><select className={`board-priority priority-${(task.priority || 'Medium').toLowerCase()}`} aria-label={`Priority of ${task.title}`} value={task.priority || 'Medium'} disabled={!canManage} onChange={(event) => void onUpdateTask(task, { priority: event.target.value })}>{PRIORITY_OPTIONS.map((option) => <option key={option}>{option}</option>)}</select></td>}
                               {visibleCols.dueDate && <td><label className="board-date-cell"><CalendarDays size={14} /><input type="date" aria-label={`Due date for ${task.title}`} value={task.dueDate ? task.dueDate.slice(0, 10) : ''} disabled={!canEditTask(task)} onChange={(event) => void onUpdateTask(task, { dueDate: event.target.value || null })} /></label></td>}
                               {visibleCols.timeSpent && <td className="board-muted-cell">{((task.totalTimeSpentMinutes || 0) / 60).toFixed(1)}h</td>}
                               {visibleCols.key && <td className="board-task-key">{task.taskKey}</td>}
-                              {customColumns.map((column) => {
-                                const field = task.customFields?.find((item) => item.key === column.key);
-                                return (
-                                  <td key={column.key}>
-                                    <input
-                                      className="board-custom-field"
-                                      type={column.type === 'Number' ? 'number' : column.type === 'Date' ? 'date' : 'text'}
-                                      aria-label={`${column.label} for ${task.title}`}
-                                      defaultValue={field?.value ?? ''}
-                                      disabled={!canEditTask(task)}
-                                      onBlur={(event) => {
-                                        const value = column.type === 'Number' && event.target.value !== ''
-                                          ? Number(event.target.value)
-                                          : event.target.value || null;
-                                        if (value !== (field?.value ?? null)) saveCustomField(task, column, value);
-                                      }}
-                                    />
-                                  </td>
-                                );
-                              })}
+                              {customColumns.map((column) => (
+                                <td key={column.key}>
+                                  <BoardCustomCell task={task} column={column} disabled={!canEditTask(task)} onSave={(value) => onSetField(task, column, value)} />
+                                </td>
+                              ))}
                               <td className="board-row-menu-cell"><button type="button" aria-label={`Open ${task.title} details`} onClick={() => onOpenDetails(task)}><ChevronRight size={16} /></button></td>
                             </tr>
+                            {expandedTaskIds.includes(task._id) && (
+                              <tr>
+                                <td className="board-subitems-cell" colSpan={columnCount}>
+                                  <SubitemRows task={task} contacts={contacts} onCountChange={onSubitemCount} />
+                                </td>
+                              </tr>
+                            )}
+                            </React.Fragment>
                           );
                         })}
                         {quickCreateGroup === groupTitle && (
                           <tr className="board-quick-create-row">
                             <td />
-                            <td colSpan={8}>
-                              <form onSubmit={(event) => submitQuickCreate(event, groupTitle, groupTasks)}>
+                            <td colSpan={columnCount - 1}>
+                              <form onSubmit={(event) => submitQuickCreate(event, groupTitle)}>
                                 <input autoFocus placeholder="Type a task name and press Enter" value={quickCreateTitle} onChange={(event) => setQuickCreateTitle(event.target.value)} />
                                 <button type="submit" disabled={!quickCreateTitle.trim()}><Check size={15} /></button>
                                 <button type="button" onClick={() => setQuickCreateGroup(null)}><X size={15} /></button>
@@ -543,10 +540,11 @@ const TaskBoard = ({
                       </tbody>
                     </table>
                     {canManage && quickCreateGroup !== groupTitle && (
-                      <button type="button" className="board-add-task-row" onClick={() => startQuickCreate(groupTitle, groupTasks)}>
+                      <button type="button" className="board-add-task-row" onClick={() => startQuickCreate(groupTitle)}>
                         <Plus size={15} /> Add task
                       </button>
                     )}
+                    <BoardGroupSummary tasks={groupTasks} columns={customColumns} />
                   </div>
                 )}
               </section>
@@ -557,10 +555,8 @@ const TaskBoard = ({
               className="board-empty-create"
               onSubmit={async (event) => {
                 event.preventDefault();
-                const projectId = selectedProjectId || projects[0]?._id;
-                if (!projectId || !emptyCreateTitle.trim()) return;
-                await onQuickCreate(projectId, emptyCreateTitle.trim());
-                setEmptyCreateTitle('');
+                if (!emptyCreateTitle.trim()) return;
+                if (await onQuickCreate(emptyCreateTitle.trim(), {})) setEmptyCreateTitle('');
               }}
             >
               <FolderKanban size={24} />
@@ -573,21 +569,13 @@ const TaskBoard = ({
                   value={emptyCreateTitle}
                   onChange={(event) => setEmptyCreateTitle(event.target.value)}
                 />
-                <button type="submit" disabled={!projects.length || !emptyCreateTitle.trim()}><Plus size={15} /> Add task</button>
+                <button type="submit" disabled={!emptyCreateTitle.trim()}><Plus size={15} /> Add task</button>
               </div>
-              {!selectedProjectId && projects.length > 1 && (
-                <label>
-                  Board
-                  <select defaultValue={projects[0]._id} onChange={(event) => onSelectProject(event.target.value)}>
-                    {projects.map((project) => <option key={project._id} value={project._id}>{project.name}</option>)}
-                  </select>
-                </label>
-              )}
             </form>
           )}
-          {canManage && projects.length > 0 && groupBy === 'project' && projects.some((project) => !groups.some(([title]) => title === project.name)) && (
-            <button type="button" className="board-add-group-button" onClick={() => onSelectProject(projects[0]._id)}>
-              <Plus size={16} /> Choose a board to add a task
+          {canManage && groupBy === 'groupTitle' && groups.length > 0 && (
+            <button type="button" className="board-add-group-button" onClick={addGroup}>
+              <Plus size={16} /> Add new group
             </button>
           )}
         </div>

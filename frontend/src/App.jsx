@@ -17,6 +17,7 @@ import NotificationsPage from './pages/NotificationsPage';
 import SettingsPage from './pages/SettingsPage';
 import NotFoundPage from './pages/NotFoundPage';
 import ContactsPage from './pages/ContactsPage';
+import AutomationsPage from './pages/AutomationsPage';
 import WhatsAppInboxPage from './pages/WhatsAppInboxPage';
 import { Navigate } from 'react-router-dom';
 
@@ -45,6 +46,7 @@ function App() {
                 <Route path="all-tasks" element={<AllTasksPage />} />
                 <Route path="whatsapp-inbox" element={<WhatsAppInboxPage />} />
                 <Route path="projects" element={<ProjectsPage />} />
+                <Route path="automations" element={<AutomationsPage />} />
                 <Route path="contacts" element={<ContactsPage />} />
                 <Route path="calendar" element={<CalendarPage />} />
                 <Route path="team" element={<Navigate to="/all-tasks" replace />} />

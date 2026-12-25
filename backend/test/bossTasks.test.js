@@ -287,6 +287,7 @@ for (const [name, action, body] of [
     };
     const query = { populate: () => query, then: (resolve) => resolve(task) };
     t.mock.method(Task, 'findById', () => query);
+    t.mock.method(Task, 'updateMany', async () => {});
     t.mock.method(TaskEvent, 'logEvent', async () => {});
     t.mock.method(notificationService, 'dispatch', async () => {});
     let status;

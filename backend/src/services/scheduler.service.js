@@ -8,6 +8,7 @@ import { env } from '../config/env.js';
 import { logger } from '../utils/logger.js';
 import { taskAssignmentNotificationService } from './taskAssignmentNotification.service.js';
 import { taskAssignmentEmailService } from './taskAssignmentEmail.service.js';
+import { runOverdueAutomations } from './automation.service.js';
 
 let cronTask = null;
 let taskWhatsAppOutboxTimer = null;
@@ -337,6 +338,7 @@ export const schedulerService = {
       async () => {
         await schedulerService.runDueRemindersCheck();
         await schedulerService.processOutboxRetries();
+        await runOverdueAutomations().catch((error) => logger.error('[AUTOMATION] Overdue check failed:', error));
       },
       {
         timezone: env.SCHEDULER.timezone || 'UTC'

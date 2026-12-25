@@ -9,6 +9,7 @@ import dashboardRoutes from './dashboard.routes.js';
 import reportRoutes from './report.routes.js';
 import whatsappWebhookRoutes from './whatsappWebhook.routes.js';
 import contactRoutes from './contact.routes.js';
+import boardRoutes from './board.routes.js';
 import whatsappRoutes from './whatsapp.routes.js';
 
 const router = Router();
@@ -24,6 +25,7 @@ router.use('/users', userRoutes);
 router.use('/contacts', contactRoutes);
 router.use('/projects', projectRoutes);
 router.use('/tasks', taskRoutes);
+router.use('/board', boardRoutes);
 router.use('/notifications', notificationRoutes);
 router.use('/dashboard', dashboardRoutes);
 router.use('/reports', reportRoutes);

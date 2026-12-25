@@ -14,7 +14,8 @@ import {
   ChevronLeft,
   ChevronRight,
   Sparkles,
-  Inbox
+  Inbox,
+  Zap
 } from 'lucide-react';
 
 export const Sidebar = ({
@@ -24,13 +25,14 @@ export const Sidebar = ({
   isMobileOpen,
   onCloseMobile
 }) => {
-  const { user } = useAuth();
+  const { canManageBoard } = useAuth();
 
   const navItems = [
     { label: 'Dashboard', path: '/', icon: LayoutDashboard },
     { label: 'My Work', path: '/my-work', icon: CheckSquare },
     { label: 'All Tasks', path: '/all-tasks', icon: ListTodo },
     { label: 'WhatsApp Inbox', path: '/whatsapp-inbox', icon: Inbox },
+    ...(canManageBoard() ? [{ label: 'Automations', path: '/automations', icon: Zap }] : []),
     { label: 'Projects', path: '/projects', icon: FolderKanban },
     { label: 'Contacts', path: '/contacts', icon: ContactRound },
     { label: 'Calendar', path: '/calendar', icon: Calendar },

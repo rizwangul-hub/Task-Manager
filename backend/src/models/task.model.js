@@ -157,6 +157,8 @@ const taskSchema = new mongoose.Schema(
       type: Boolean,
       default: false
     },
+    // Overdue automations that already ran for the current due date.
+    overdueAutomations: { type: [mongoose.Schema.Types.ObjectId], default: [], select: false },
     whatsappNotificationSent: {
       type: Boolean,
       default: false
@@ -174,7 +176,7 @@ const taskSchema = new mongoose.Schema(
       {
         key: { type: String, required: true, trim: true },
         label: { type: String, required: true, trim: true },
-        type: { type: String, enum: ['Text', 'Number', 'Date'], required: true },
+        type: { type: String, enum: ['Text', 'Number', 'Date', 'Dropdown', 'Checkbox'], required: true },
         value: { type: mongoose.Schema.Types.Mixed, default: null }
       }
     ],
@@ -229,6 +231,7 @@ taskSchema.index({ status: 1 });
 taskSchema.index({ priority: 1 });
 taskSchema.index({ dueDate: 1 });
 taskSchema.index({ isArchived: 1 });
+taskSchema.index({ parentTask: 1 });
 taskSchema.index({ title: 'text', description: 'text' });
 taskSchema.index(
   { creator: 1, creationRequestId: 1 },
@@ -242,6 +245,16 @@ taskSchema.index(
   { whatsappMessageId: 1 },
   { unique: true, sparse: true, name: 'whatsapp_message_id_unique' }
 );
+
+// A new due date deserves fresh reminders and overdue rules.
+taskSchema.pre('save', function (next) {
+  if (!this.isNew && this.isModified('dueDate')) {
+    this.deadlineAlertSent = false;
+    this.overdueAlertSent = false;
+    this.set('overdueAutomations', []);
+  }
+  next();
+});
 
 taskSchema.virtual('assignee').get(function () {
   return this.assignees && this.assignees.length > 0 ? this.assignees[0] : null;

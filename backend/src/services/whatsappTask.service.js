@@ -10,24 +10,9 @@ import { socketService } from './socket.service.js';
 import { notificationService } from './notification.service.js';
 import { notifyAssignedContact } from './assignmentNotifier.service.js';
 import { decideAutoCreation } from './employeeMatching.service.js';
+import { createWithTaskKey } from './taskKey.service.js';
+import { runAutomations } from './automation.service.js';
 import { logger } from '../utils/logger.js';
-
-const MAX_KEY_ATTEMPTS = 5;
-
-/** Create with the next free key, trying again if another task takes that key first. */
-const createWithTaskKey = async (project, fields) => {
-  const prefix = project?.projectKey || 'TASK';
-  let number = await Task.countDocuments({ project: project?._id || null });
-  for (let attempt = 1; ; attempt += 1) {
-    do { number += 1; } while (await Task.exists({ taskKey: `${prefix}-${number}` }));
-    try {
-      return await Task.create({ ...fields, taskKey: `${prefix}-${number}` });
-    } catch (error) {
-      const keyTaken = error.code === 11000 && error.keyPattern?.taskKey;
-      if (!keyTaken || attempt >= MAX_KEY_ATTEMPTS) throw error;
-    }
-  }
-};
 
 /**
  * Turn a draft into a task and tell the assigned contact.
@@ -130,11 +115,12 @@ export const createTaskFromDraft = async ({
     }
   });
 
-  const task = await Task.findById(created._id)
+  const loadTask = () => Task.findById(created._id)
     .populate('project', 'name projectKey')
     .populate('creator', 'name email')
     .populate('assignees', 'name email role')
     .populate('assignedContact', 'fullName whatsappNumber email jobTitle isActive');
+  let task = await loadTask();
 
   // The task exists now, so a notification problem must not report it as failed.
   try {
@@ -143,6 +129,9 @@ export const createTaskFromDraft = async ({
   } catch (error) {
     logger.error('[WA_TASK] Could not queue assignment notifications:', error);
   }
+
+  const { ran } = await runAutomations('task_created', task, { actorId: actor._id });
+  if (ran) task = await loadTask();
 
   socketService.broadcast('task:created', task.toJSON());
   socketService.broadcast('whatsapp:draft_approved', approvedDraft.toJSON());

@@ -1,0 +1,17 @@
+import apiClient from './api';
+
+export const boardService = {
+  getColumns: () => apiClient.get('/board/columns'),
+  createColumn: (column) => apiClient.post('/board/columns', column),
+  deleteColumn: (id) => apiClient.delete(`/board/columns/${id}`),
+  setField: (taskId, key, value) => apiClient.patch(`/board/tasks/${taskId}/field`, { key, value }),
+  bulkUpdate: (ids, changes) => apiClient.post('/board/tasks/bulk', { ids, changes }),
+  renameGroup: (from, to, project) => apiClient.post('/board/groups/rename', { from, to, project: project || null }),
+  getAutomations: () => apiClient.get('/board/automations'),
+  createAutomation: (automation) => apiClient.post('/board/automations', automation),
+  updateAutomation: (id, automation) => apiClient.put(`/board/automations/${id}`, automation),
+  toggleAutomation: (id, isActive) => apiClient.patch(`/board/automations/${id}`, { isActive }),
+  deleteAutomation: (id) => apiClient.delete(`/board/automations/${id}`)
+};
+
+export default boardService;
