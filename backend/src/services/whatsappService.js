@@ -21,6 +21,7 @@ import pino from 'pino';
 import QRCode from 'qrcode';
 import { env } from '../config/env.js';
 import { logger as defaultLogger } from '../utils/logger.js';
+import { resolveWhatsAppVersion } from './whatsappVersion.service.js';
 
 const CONNECTION_STATES = {
   CONNECTING: 'connecting',
@@ -278,6 +279,8 @@ export function getWhatsAppSocket() {
 
 export const createWhatsAppService = ({
   socketFactory = makeWASocket,
+  // Injected sockets (tests) do not need a network version lookup.
+  versionFactory = socketFactory === makeWASocket ? resolveWhatsAppVersion : async () => undefined,
   authStateFactory = useMongoAuthState,
   authInfoPath = env.WHATSAPP.authInfoPath,
   serviceLogger = defaultLogger,
@@ -1381,6 +1384,9 @@ export const createWhatsAppService = ({
         authenticationValid = false;
         if (stopped) return null;
 
+        const version = await versionFactory();
+        if (stopped) return null;
+
         serviceLogger.info('[WA_STATE] WhatsApp connection state: CONNECTING (Establishing Baileys socket)');
 
         // Wrap state.keys with makeCacheableSignalKeyStore to eliminate Signal ratchet race conditions on disk
@@ -1391,6 +1397,7 @@ export const createWhatsAppService = ({
 
         releaseCryptoConsoleFilter ??= installCryptoConsoleErrorFilter(serviceLogger);
         const newSock = socketFactory({
+          ...(version ? { version } : {}),
           auth: authConfig,
           logger: createBaileysLogger(serviceLogger),
           printQRInTerminal: false,
