@@ -6,6 +6,7 @@ import { connectDB, disconnectDB } from './config/db.js';
 import { socketService } from './services/socket.service.js';
 import { schedulerService } from './services/scheduler.service.js';
 import { closeWhatsAppListener, initWhatsAppListener } from './services/whatsappService.js';
+import { loadTaskStatuses } from './models/taskStatus.model.js';
 import { logger } from './utils/logger.js';
 
 // Validate environment variables on startup
@@ -29,6 +30,7 @@ mongoose.connection.on('connected', startWhatsAppListener);
 
 // Connect to MongoDB
 await connectDB();
+await loadTaskStatuses().catch((error) => logger.error('Could not load task statuses:', error));
 
 // Create standard HTTP server to support Socket.IO and Express
 const httpServer = http.createServer(app);

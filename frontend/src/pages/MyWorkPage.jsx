@@ -11,6 +11,8 @@ import TimelineView from '../components/timeline/TimelineView';
 import { taskService } from '../services/taskService';
 import { useAuth } from '../hooks/useAuth';
 import { useToast } from '../hooks/useToast';
+import StatusOptions from '../components/ui/StatusOptions';
+import { statusOf, useStatuses } from '../utils/statusStore';
 import { isTaskOverdue, formatDate } from '../utils/date';
 import {
   CheckSquare,
@@ -26,6 +28,7 @@ import {
 
 export const MyWorkPage = () => {
   const { user } = useAuth();
+  useStatuses();
   const { toast } = useToast();
 
   const [viewMode, setViewMode] = useState(() => {
@@ -108,7 +111,7 @@ export const MyWorkPage = () => {
       return isTaskOverdue(t.dueDate) && t.status !== 'Done';
     }
     if (tabFilter === 'in_progress') {
-      return t.status === 'In Progress' || t.status === 'In Review';
+      return statusOf(t.status).category === 'active';
     }
     if (tabFilter === 'completed') {
       return t.status === 'Done';
@@ -177,7 +180,7 @@ export const MyWorkPage = () => {
             className={`tab-btn ${tabFilter === 'in_progress' ? 'active' : ''}`}
             onClick={() => setTabFilter('in_progress')}
           >
-            In Progress ({tasks.filter((t) => t.status === 'In Progress' || t.status === 'In Review').length})
+            In Progress ({tasks.filter((t) => statusOf(t.status).category === 'active').length})
           </button>
 
           <button
@@ -285,12 +288,7 @@ export const MyWorkPage = () => {
                           value={task.status}
                           onChange={(e) => handleStatusChange(task._id, e.target.value)}
                         >
-                          <option value="Backlog">Backlog</option>
-                          <option value="To Do">To Do</option>
-                          <option value="In Progress">In Progress</option>
-                          <option value="Blocked">Blocked</option>
-                          <option value="In Review">In Review</option>
-                          <option value="Done">Done</option>
+                          <StatusOptions current={task.status} />
                         </select>
                       </div>
 

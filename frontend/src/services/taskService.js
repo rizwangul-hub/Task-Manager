@@ -51,25 +51,7 @@ export const taskService = {
     return apiClient.delete(`/tasks/${id}`);
   },
 
-  exportCsv: async (params = {}) => {
-    const url = apiClient.buildUrl('/tasks/export/csv', params);
-    const res = await fetch(url, {
-      method: 'GET',
-      credentials: 'include'
-    });
-    if (!res.ok) {
-      throw new Error('Failed to export tasks CSV');
-    }
-    const blob = await res.blob();
-    const downloadUrl = window.URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = downloadUrl;
-    link.download = `tasks-export-${new Date().toISOString().split('T')[0]}.csv`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    window.URL.revokeObjectURL(downloadUrl);
-  },
+  exportCsv: (params = {}) => apiClient.downloadCsv('/tasks/export/csv', params, 'tasks-export'),
 
   invalidateStatsCache: () => {
     statsCache = null;

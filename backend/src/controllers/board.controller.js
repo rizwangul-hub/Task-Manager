@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { Automation } from '../models/automation.model.js';
 import { BoardColumn, COLUMN_TYPES, LABEL_COLORS } from '../models/boardColumn.model.js';
 import { Task } from '../models/task.model.js';
+import { loadTaskStatuses } from '../models/taskStatus.model.js';
 import { USER_ROLES } from '../models/user.model.js';
 import { validateAutomation } from '../services/automation.service.js';
 import { taskController } from './task.controller.js';
@@ -158,6 +159,7 @@ export const boardController = {
   }),
 
   saveAutomation: wrap(async (req, res) => {
+    await loadTaskStatuses();
     const problem = validateAutomation(req.body || {});
     if (problem) throw new AppError(problem, 400);
     const { name, trigger, actions } = req.body;

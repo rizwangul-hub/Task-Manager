@@ -3,18 +3,9 @@ import StatusBadge from '../ui/StatusBadge';
 import { isTaskOverdue, formatDate } from '../../utils/date';
 import { Clock, Trash2 } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
+import { useStatuses } from '../../utils/statusStore';
+import { LABEL_HEX } from '../../utils/taskOptions';
 
-const STATUS_COLUMNS = [
-  { id: 'Backlog', label: 'Backlog', color: '#64748b' },
-  { id: 'To Do', label: 'To Do', color: '#0ea5e9' },
-  { id: 'Working on it', label: 'Working on it', color: '#f59e0b' },
-  { id: 'In Progress', label: 'In Progress', color: '#f59e0b' },
-  { id: 'Stuck', label: 'Stuck', color: '#ef4444' },
-  { id: 'Blocked', label: 'Blocked', color: '#ef4444' },
-  { id: 'In Review', label: 'In Review', color: '#8b5cf6' },
-  { id: 'Applied', label: 'Applied', color: '#9d50dd' },
-  { id: 'Done', label: 'Done', color: '#10b981' }
-];
 
 export const KanbanBoard = ({
   tasks = [],
@@ -25,6 +16,7 @@ export const KanbanBoard = ({
 }) => {
   const { canEditTask, canManageBoard } = useAuth();
   const canManage = canManageBoard();
+  const statuses = useStatuses().filter((status) => !status.isHidden || tasks.some((task) => task.status === status.key));
   const [draggedTaskId, setDraggedTaskId] = useState(null);
   const [dragOverColumn, setDragOverColumn] = useState(null);
   const [activeMenuTaskId, setActiveMenuTaskId] = useState(null);
@@ -66,23 +58,23 @@ export const KanbanBoard = ({
   return (
     <div className="kanban-board-container" role="region" aria-label="Kanban task board">
       <div className="kanban-board">
-        {STATUS_COLUMNS.map((col) => {
-          const colTasks = tasks.filter((t) => t.status === col.id);
-          const isOver = dragOverColumn === col.id;
+        {statuses.map((col) => {
+          const colTasks = tasks.filter((t) => t.status === col.key);
+          const isOver = dragOverColumn === col.key;
 
           return (
             <div
-              key={col.id}
+              key={col.key}
               className={`kanban-column ${isOver ? 'column-drop-target' : ''}`}
-              onDragOver={(e) => handleDragOver(e, col.id)}
-              onDragLeave={(e) => handleDragLeave(e, col.id)}
-              onDrop={(e) => handleDrop(e, col.id)}
+              onDragOver={(e) => handleDragOver(e, col.key)}
+              onDragLeave={(e) => handleDragLeave(e, col.key)}
+              onDrop={(e) => handleDrop(e, col.key)}
             >
               <div className="kanban-column-header">
                 <div className="kanban-header-title">
                   <span
                     className="kanban-column-indicator"
-                    style={{ backgroundColor: col.color }}
+                    style={{ backgroundColor: LABEL_HEX[col.color] }}
                   />
                   <h3>{col.label}</h3>
                 </div>
@@ -125,8 +117,8 @@ export const KanbanBoard = ({
                               disabled={!canEditTask(task)}
                               className="kanban-quick-status-select"
                             >
-                              {STATUS_COLUMNS.map((s) => (
-                                <option key={s.id} value={s.id}>
+                              {statuses.map((s) => (
+                                <option key={s.key} value={s.key}>
                                   Move to: {s.label}
                                 </option>
                               ))}

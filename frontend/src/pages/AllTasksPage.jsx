@@ -22,7 +22,7 @@ import { userService } from '../services/userService';
 import { useToast } from '../hooks/useToast';
 import { useAuth } from '../hooks/useAuth';
 import { isTaskOverdue, formatDate } from '../utils/date';
-import { STATUS_OPTIONS } from '../utils/taskOptions';
+import StatusOptions from '../components/ui/StatusOptions';
 import { formatWhatsAppNumber } from '../utils/phone';
 import {
   ListTodo,
@@ -627,7 +627,7 @@ export const AllTasksPage = () => {
             aria-label="Filter by status"
           >
             <option value="">All Statuses</option>
-            {STATUS_OPTIONS.map((option) => <option key={option.value}>{option.value}</option>)}
+            <StatusOptions current={statusFilter} />
           </select>
 
           {/* Priority Filter */}
@@ -1087,12 +1087,7 @@ export const AllTasksPage = () => {
                 value={formStatus}
                 onChange={(e) => setFormStatus(e.target.value)}
               >
-                <option value="Backlog">Backlog</option>
-                <option value="To Do">To Do</option>
-                <option value="In Progress">In Progress</option>
-                <option value="Blocked">Blocked</option>
-                <option value="In Review">In Review</option>
-                <option value="Done">Done</option>
+                <StatusOptions current={formStatus} />
               </select>
             </FormField>
 
@@ -1223,12 +1218,7 @@ export const AllTasksPage = () => {
                 value={formStatus}
                 onChange={(e) => setFormStatus(e.target.value)}
               >
-                <option value="Backlog">Backlog</option>
-                <option value="To Do">To Do</option>
-                <option value="In Progress">In Progress</option>
-                <option value="Blocked">Blocked</option>
-                <option value="In Review">In Review</option>
-                <option value="Done">Done</option>
+                <StatusOptions current={formStatus} />
               </select>
             </FormField>
 

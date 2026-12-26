@@ -4,6 +4,7 @@ import Sidebar from '../components/navigation/Sidebar';
 import TopNav from '../components/navigation/TopNav';
 import { ToastContainer } from '../components/ui/Toast';
 import { healthService } from '../services/healthService';
+import { loadStatuses } from '../utils/statusStore';
 
 export const MainLayout = () => {
   const [isSidebarHidden, setIsSidebarHidden] = useState(() => {
@@ -28,6 +29,8 @@ export const MainLayout = () => {
       return next;
     });
   };
+
+  useEffect(() => { loadStatuses().catch(() => {}); }, []);
 
   // Periodically verify API health without intrusive polling
   useEffect(() => {

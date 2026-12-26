@@ -15,6 +15,7 @@ import {
   ChevronRight,
   Sparkles,
   Inbox,
+  Users,
   Zap
 } from 'lucide-react';
 
@@ -32,7 +33,7 @@ export const Sidebar = ({
     { label: 'My Work', path: '/my-work', icon: CheckSquare },
     { label: 'All Tasks', path: '/all-tasks', icon: ListTodo },
     { label: 'WhatsApp Inbox', path: '/whatsapp-inbox', icon: Inbox },
-    ...(canManageBoard() ? [{ label: 'Automations', path: '/automations', icon: Zap }] : []),
+    ...(canManageBoard() ? [{ label: 'Workload', path: '/workload', icon: Users }, { label: 'Automations', path: '/automations', icon: Zap }] : []),
     { label: 'Projects', path: '/projects', icon: FolderKanban },
     { label: 'Contacts', path: '/contacts', icon: ContactRound },
     { label: 'Calendar', path: '/calendar', icon: Calendar },

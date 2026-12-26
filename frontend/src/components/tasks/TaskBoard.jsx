@@ -12,6 +12,7 @@ import {
   FolderKanban,
   Layers,
   MessageSquare,
+  Palette,
   Plus,
   Search,
   ContactRound,
@@ -24,7 +25,9 @@ import BoardColumnManager from './BoardColumnManager';
 import BoardCustomCell from './BoardCustomCell';
 import BoardGroupSummary from './BoardGroupSummary';
 import SubitemRows from './SubitemRows';
-import { DEFAULT_GROUP, PRIORITY_OPTIONS, STATUS_OPTIONS } from '../../utils/taskOptions';
+import { DEFAULT_GROUP, PRIORITY_OPTIONS } from '../../utils/taskOptions';
+import StatusManager from './StatusManager';
+import { statusOf, useStatuses } from '../../utils/statusStore';
 import { formatWhatsAppNumber } from '../../utils/phone';
 
 const GROUP_COLORS = ['pink', 'green', 'purple', 'blue', 'orange'];
@@ -60,6 +63,8 @@ const TaskBoard = ({
 }) => {
   const { canManageBoard, canEditTask } = useAuth();
   const canManage = canManageBoard();
+  const statuses = useStatuses();
+  const [statusesOpen, setStatusesOpen] = useState(false);
   const [collapsedGroups, setCollapsedGroups] = useState({});
   const [openPopover, setOpenPopover] = useState(null);
 
@@ -192,6 +197,7 @@ const TaskBoard = ({
                 ))}
               </select>
             </label>
+            {canManage && <button type="button" className="board-tool-button" onClick={() => setStatusesOpen(true)}><Palette size={15} /> Statuses</button>}
             <button type="button" className="board-tool-button" onClick={() => setColumnsOpen((open) => !open)}>
               <Columns3 size={15} /> Columns
             </button>
@@ -242,6 +248,8 @@ const TaskBoard = ({
           />
         )}
 
+        {statusesOpen && <StatusManager onClose={() => setStatusesOpen(false)} />}
+
         <div className="board-groups">
           {groups.map(([groupTitle, groupTasks], groupIndex) => {
             const isCollapsed = Boolean(collapsedGroups[groupTitle]);
@@ -262,7 +270,7 @@ const TaskBoard = ({
                   <h3>
                     {canManage && groupBy === 'groupTitle'
                       ? <button type="button" className="board-group-name" title="Rename group" onClick={() => renameGroup(groupTitle)}>{groupTitle}</button>
-                      : groupTitle}
+                      : groupBy === 'status' ? statusOf(groupTitle).label : groupTitle}
                   </h3>
                   <span className="board-group-count">{groupTasks.length}</span>
                   {canManage && (
@@ -297,7 +305,7 @@ const TaskBoard = ({
                       </thead>
                       <tbody>
                         {groupTasks.map((task) => {
-                          const status = STATUS_OPTIONS.find((option) => option.value === task.status) || STATUS_OPTIONS[0];
+                          const status = statusOf(task.status);
                           const assignedContact = task.assignedContact;
                           const popoverId = openPopover?.taskId === task._id ? openPopover.type : null;
                           return (
@@ -485,20 +493,21 @@ const TaskBoard = ({
                                         overflowY: 'auto'
                                       }}
                                     >
-                                      {STATUS_OPTIONS.map((option) => (
+                                      {statuses.filter((option) => !option.isHidden || option.key === task.status).map((option) => (
                                         <button
                                           type="button"
-                                          key={option.value}
+                                          key={option.key}
                                           onClick={() => {
                                             setOpenPopover(null);
-                                            void onUpdateTask(task, { status: option.value });
+                                            void onUpdateTask(task, { status: option.key });
                                           }}
                                         >
                                           <span className={`status-swatch status-color-${option.color}`} />
                                           {option.label}
-                                          {task.status === option.value && <Check size={14} />}
+                                          {task.status === option.key && <Check size={14} />}
                                         </button>
                                       ))}
+                                      {canManage && <button type="button" className="board-edit-statuses" onClick={() => { setOpenPopover(null); setStatusesOpen(true); }}>Edit statuses</button>}
                                     </div>,
                                     document.body
                                   )}

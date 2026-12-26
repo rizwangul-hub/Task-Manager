@@ -5,6 +5,9 @@ import LoadingState from '../ui/LoadingState';
 import EmptyState from '../ui/EmptyState';
 import ErrorState from '../ui/ErrorState';
 import StatusBadge from '../ui/StatusBadge';
+import StatusOptions from '../ui/StatusOptions';
+import RepeatSettings from './RepeatSettings';
+import { statusOf, useStatuses } from '../../utils/statusStore';
 import { taskService } from '../../services/taskService';
 import { userService } from '../../services/userService';
 import { useAuth } from '../../hooks/useAuth';
@@ -44,6 +47,7 @@ export const TaskDetailsModal = ({
 }) => {
   const { user, canEditTask, canManageBoard } = useAuth();
   const canManage = canManageBoard();
+  useStatuses();
   const { toast } = useToast();
 
   const [activeTab, setActiveTab] = useState('overview');
@@ -244,7 +248,7 @@ export const TaskDetailsModal = ({
   const handleStatusChange = async (newStatus) => {
     try {
       await taskService.changeStatus(taskId, newStatus);
-      toast.success(`Status updated to ${newStatus}.`);
+      toast.success(`Status updated to ${statusOf(newStatus).label}.`);
       setTask((prev) => (prev ? { ...prev, status: newStatus } : prev));
       if (onTaskUpdated) onTaskUpdated();
       if (activeTab === 'activity') loadActivity();
@@ -408,8 +412,8 @@ export const TaskDetailsModal = ({
       case 'STATUS_CHANGED':
         return (
           <span>
-            Changed status from <span className="timeline-val">{details?.previousValue || 'None'}</span> to{' '}
-            <span className="timeline-val highlight">{details?.newValue}</span>
+            Changed status from <span className="timeline-val">{details?.previousValue ? statusOf(details.previousValue).label : 'None'}</span> to{' '}
+            <span className="timeline-val highlight">{statusOf(details?.newValue).label}</span>
           </span>
         );
       case 'PRIORITY_CHANGED':
@@ -514,20 +518,12 @@ export const TaskDetailsModal = ({
 
             <div className="quickbar-status-select-wrap">
               <select
-                className={`inline-status-select status-${task.status.toLowerCase().replace(/\s+/g, '_')}`}
+                className={`inline-status-select board-label-select status-color-${statusOf(task.status).color}`}
                 value={task.status}
                 onChange={(e) => handleStatusChange(e.target.value)}
                 disabled={!canEditTask(task)}
               >
-                <option value="Backlog">Backlog</option>
-                <option value="To Do">To Do</option>
-                <option value="Working on it">Working on it</option>
-                <option value="In Progress">In Progress</option>
-                <option value="Stuck">Stuck</option>
-                <option value="Blocked">Blocked</option>
-                <option value="In Review">In Review</option>
-                <option value="Applied">Applied</option>
-                <option value="Done">Done</option>
+                <StatusOptions current={task.status} />
               </select>
             </div>
 
@@ -679,6 +675,8 @@ export const TaskDetailsModal = ({
                   </div>
                 </div>
               )}
+
+              {canManage && !task.parentTask && <RepeatSettings key={task._id} task={task} />}
 
               <div className="overview-section">
                 <h4 className="section-label">Assignment, WhatsApp & Email History</h4>

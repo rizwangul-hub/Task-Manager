@@ -1,7 +1,8 @@
 import React from 'react';
-import { STATUS_OPTIONS } from '../../utils/taskOptions';
+import { useStatuses } from '../../utils/statusStore';
 
 const BoardGroupSummary = ({ tasks, columns }) => {
+  const statuses = useStatuses();
   if (!tasks.length) return null;
   const done = tasks.filter((task) => task.status === 'Done').length;
   const totals = columns.filter((column) => column.type === 'Number').map((column) => {
@@ -14,9 +15,9 @@ const BoardGroupSummary = ({ tasks, columns }) => {
   return (
     <div className="board-group-summary">
       <div className="board-status-battery" role="img" aria-label={`${done} of ${tasks.length} tasks done`}>
-        {STATUS_OPTIONS.map((option) => {
-          const count = tasks.filter((task) => task.status === option.value).length;
-          return count ? <span key={option.value} className={`status-color-${option.color}`} style={{ flexGrow: count }} title={`${option.label}: ${count}`} /> : null;
+        {statuses.map((option) => {
+          const count = tasks.filter((task) => task.status === option.key).length;
+          return count ? <span key={option.key} className={`status-color-${option.color}`} style={{ flexGrow: count }} title={`${option.label}: ${count}`} /> : null;
         })}
       </div>
       <span>{done}/{tasks.length} done</span>

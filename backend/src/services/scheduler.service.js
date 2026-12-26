@@ -9,6 +9,7 @@ import { logger } from '../utils/logger.js';
 import { taskAssignmentNotificationService } from './taskAssignmentNotification.service.js';
 import { taskAssignmentEmailService } from './taskAssignmentEmail.service.js';
 import { runOverdueAutomations } from './automation.service.js';
+import { runRepeatSchedules } from './repeat.service.js';
 
 let cronTask = null;
 let taskWhatsAppOutboxTimer = null;
@@ -333,12 +334,17 @@ export const schedulerService = {
       logger.error('[SCHEDULER] Initial due reminders check failed:', err);
     });
 
+    const createRepeatingTasks = () => runRepeatSchedules()
+      .catch((error) => logger.error('[REPEAT] Repeating tasks check failed:', error));
+    void createRepeatingTasks();
+
     cronTask = cron.schedule(
       cronExpr,
       async () => {
         await schedulerService.runDueRemindersCheck();
         await schedulerService.processOutboxRetries();
         await runOverdueAutomations().catch((error) => logger.error('[AUTOMATION] Overdue check failed:', error));
+        await createRepeatingTasks();
       },
       {
         timezone: env.SCHEDULER.timezone || 'UTC'

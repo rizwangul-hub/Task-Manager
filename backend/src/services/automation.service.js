@@ -3,6 +3,7 @@ import { Automation, AUTOMATION_ACTIONS, AUTOMATION_TRIGGERS } from '../models/a
 import { Contact } from '../models/contact.model.js';
 import { Project } from '../models/project.model.js';
 import { Task, TASK_PRIORITIES, TASK_STATUSES } from '../models/task.model.js';
+import { isTaskStatus, statusLabel } from '../models/taskStatus.model.js';
 import { TaskEvent, TASK_EVENT_ACTIONS } from '../models/taskEvent.model.js';
 import { notifyAssignedContact } from './assignmentNotifier.service.js';
 import { emailService } from './email.service.js';
@@ -21,14 +22,14 @@ export const validateAutomation = ({ name, trigger, actions }) => {
   if (typeof name !== 'string' || !name.trim()) return 'Give the automation a name.';
   if (!Object.values(AUTOMATION_TRIGGERS).includes(trigger?.type)) return 'Choose when the automation should run.';
   if (trigger.type === AUTOMATION_TRIGGERS.STATUS_CHANGED && trigger.value &&
-      !Object.values(TASK_STATUSES).includes(trigger.value)) return 'Choose a valid status for the trigger.';
+      !isTaskStatus(trigger.value)) return 'Choose a valid status for the trigger.';
   if (!Array.isArray(actions) || actions.length === 0) return 'Add at least one action.';
   if (actions.length > MAX_ACTIONS) return `An automation can have up to ${MAX_ACTIONS} actions.`;
   for (const action of actions) {
     const value = typeof action?.value === 'string' ? action.value.trim() : '';
     switch (action?.type) {
       case AUTOMATION_ACTIONS.SET_STATUS:
-        if (!Object.values(TASK_STATUSES).includes(value)) return 'Choose a valid status to set.';
+        if (!isTaskStatus(value)) return 'Choose a valid status to set.';
         break;
       case AUTOMATION_ACTIONS.SET_PRIORITY:
         if (!Object.values(TASK_PRIORITIES).includes(value)) return 'Choose a valid priority to set.';
@@ -57,7 +58,7 @@ export const validateAutomation = ({ name, trigger, actions }) => {
 };
 
 const triggerText = (automation, task) => ({
-  [AUTOMATION_TRIGGERS.STATUS_CHANGED]: `Status is now: ${task.status}`,
+  [AUTOMATION_TRIGGERS.STATUS_CHANGED]: `Status is now: ${statusLabel(task.status)}`,
   [AUTOMATION_TRIGGERS.TASK_CREATED]: 'A new task was created.',
   [AUTOMATION_TRIGGERS.OVERDUE]: 'This task is overdue.'
 })[automation.trigger.type];

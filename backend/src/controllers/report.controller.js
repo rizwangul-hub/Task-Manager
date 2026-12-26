@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import { Task, TASK_STATUSES } from '../models/task.model.js';
+import { statusKeysIn } from '../models/taskStatus.model.js';
 import { Project } from '../models/project.model.js';
 import { User, USER_ROLES } from '../models/user.model.js';
 import { TimeEntry } from '../models/timeEntry.model.js';
@@ -61,25 +62,15 @@ export const reportController = {
       const completedTasks = await Task.countDocuments({ ...taskQuery, status: TASK_STATUSES.DONE });
       const blockedTasks = await Task.countDocuments({
         ...taskQuery,
-        status: { $in: [TASK_STATUSES.BLOCKED, TASK_STATUSES.STUCK] }
+        status: { $in: statusKeysIn('stuck') }
       });
       const inProgressTasks = await Task.countDocuments({
         ...taskQuery,
-        status: { $in: [TASK_STATUSES.WORKING_ON_IT, TASK_STATUSES.IN_PROGRESS, TASK_STATUSES.APPLIED] }
+        status: { $in: statusKeysIn('active').filter((key) => key !== TASK_STATUSES.IN_REVIEW) }
       });
       const openTasks = await Task.countDocuments({
         ...taskQuery,
-        status: {
-          $in: [
-            TASK_STATUSES.BACKLOG,
-            TASK_STATUSES.TO_DO,
-            TASK_STATUSES.WORKING_ON_IT,
-            TASK_STATUSES.IN_PROGRESS,
-            TASK_STATUSES.IN_REVIEW,
-            TASK_STATUSES.APPLIED,
-            TASK_STATUSES.STUCK
-          ]
-        }
+        status: { $nin: [TASK_STATUSES.DONE, TASK_STATUSES.BLOCKED] }
       });
 
       const overdueTasks = await Task.countDocuments({

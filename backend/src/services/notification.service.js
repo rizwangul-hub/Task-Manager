@@ -15,6 +15,7 @@ import { socketService } from './socket.service.js';
 import { env } from '../config/env.js';
 import { logger } from '../utils/logger.js';
 import { TASK_STATUSES } from '../models/task.model.js';
+import { statusLabel } from '../models/taskStatus.model.js';
 
 /**
  * Check if recipient's preferences allow this notification type
@@ -339,8 +340,8 @@ export const notificationService = {
         taskKey: task.taskKey,
         projectName,
         changerName: actor?.name || 'A team member',
-        previousStatus,
-        newStatus,
+        previousStatus: statusLabel(previousStatus),
+        newStatus: statusLabel(newStatus),
         actionUrl
       });
 
@@ -348,7 +349,7 @@ export const notificationService = {
         recipientId,
         type: NOTIFICATION_TYPES.TASK_STATUS_CHANGED,
         title: `Task status updated: ${task.taskKey}`,
-        message: `"${task.title}" was moved to ${newStatus} by ${actor?.name || 'a teammate'}.`,
+        message: `"${task.title}" was moved to ${statusLabel(newStatus)} by ${actor?.name || 'a teammate'}.`,
         taskId: task._id,
         projectId: task.project?._id || task.project,
         dedupKey,

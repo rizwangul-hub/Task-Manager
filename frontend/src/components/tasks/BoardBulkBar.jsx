@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { PRIORITY_OPTIONS, STATUS_OPTIONS } from '../../utils/taskOptions';
+import StatusOptions from '../ui/StatusOptions';
+import { PRIORITY_OPTIONS } from '../../utils/taskOptions';
 
 const BoardBulkBar = ({ count, contacts, groupNames, onApply, onClear }) => {
   const [busy, setBusy] = useState(false);
@@ -18,7 +19,7 @@ const BoardBulkBar = ({ count, contacts, groupNames, onApply, onClear }) => {
       <strong>{busy ? 'Updating...' : `${count} selected`}</strong>
       <select aria-label="Set status" value="" disabled={busy} onChange={(event) => apply({ status: event.target.value })}>
         <option value="" disabled>Status</option>
-        {STATUS_OPTIONS.map((option) => <option key={option.value}>{option.value}</option>)}
+        <StatusOptions />
       </select>
       <select aria-label="Set priority" value="" disabled={busy} onChange={(event) => apply({ priority: event.target.value })}>
         <option value="" disabled>Priority</option>

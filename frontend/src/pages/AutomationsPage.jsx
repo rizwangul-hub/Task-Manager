@@ -12,7 +12,10 @@ import { contactService } from '../services/contactService';
 import { projectService } from '../services/projectService';
 import { useAuth } from '../hooks/useAuth';
 import { useToast } from '../hooks/useToast';
-import { PRIORITY_OPTIONS, STATUS_OPTIONS } from '../utils/taskOptions';
+import RepeatList from '../components/tasks/RepeatList';
+import StatusOptions from '../components/ui/StatusOptions';
+import { statusOf, useStatuses } from '../utils/statusStore';
+import { PRIORITY_OPTIONS } from '../utils/taskOptions';
 
 const TRIGGERS = [
   ['status_changed', 'a status changes to'],
@@ -46,6 +49,7 @@ const labelOf = (list, key) => list.find(([value]) => value === key)?.[1] || key
 const AutomationsPage = () => {
   const { canManageBoard } = useAuth();
   const canManage = canManageBoard();
+  useStatuses();
   const { toast } = useToast();
   const [automations, setAutomations] = useState([]);
   const [contacts, setContacts] = useState([]);
@@ -140,7 +144,7 @@ const AutomationsPage = () => {
   const describeAction = ({ type, value }) => {
     const shown = ['notify_contact', 'assign_contact'].includes(type)
       ? contacts.find((contact) => contact._id === value)?.fullName || 'a missing contact'
-      : value;
+      : type === 'set_status' ? statusOf(value).label : value;
     return `${labelOf(ACTIONS, type)}${NO_VALUE.includes(type) ? '' : ` ${shown}`}`;
   };
 
@@ -153,7 +157,7 @@ const AutomationsPage = () => {
       onChange: (event) => setAction(index, { value: event.target.value })
     };
     if (NO_VALUE.includes(action.type)) return null;
-    if (action.type === 'set_status') return <select {...props}>{STATUS_OPTIONS.map((option) => <option key={option.value}>{option.value}</option>)}</select>;
+    if (action.type === 'set_status') return <select {...props}><StatusOptions current={action.value} /></select>;
     if (action.type === 'set_priority') return <select {...props}>{PRIORITY_OPTIONS.map((option) => <option key={option}>{option}</option>)}</select>;
     if (action.type === 'notify_contact' || action.type === 'assign_contact') {
       return (
@@ -193,7 +197,7 @@ const AutomationsPage = () => {
           <div className="automation-text">
             <h3>{rule.name}</h3>
             <p>
-              When {labelOf(TRIGGERS, rule.trigger.type)}{rule.trigger.type === 'status_changed' ? ` ${rule.trigger.value || 'anything'}` : ''} <ArrowRight size={13} aria-label="then" /> {rule.actions.map(describeAction).join(', then ')}
+              When {labelOf(TRIGGERS, rule.trigger.type)}{rule.trigger.type === 'status_changed' ? ` ${rule.trigger.value ? statusOf(rule.trigger.value).label : 'anything'}` : ''} <ArrowRight size={13} aria-label="then" /> {rule.actions.map(describeAction).join(', then ')}
             </p>
             <small>
               {rule.project?.name || 'All boards'} · Ran {rule.runCount} {rule.runCount === 1 ? 'time' : 'times'}
@@ -205,6 +209,8 @@ const AutomationsPage = () => {
           <button type="button" className="board-icon-button" aria-label={`Delete ${rule.name}`} onClick={() => remove(rule)}><Trash2 size={15} /></button>
         </article>
       ))}
+
+      <RepeatList />
 
       <Modal isOpen={Boolean(form)} onClose={() => setForm(null)} title={form?._id ? 'Edit automation' : 'New automation'} maxWidth="640px">
         {form && (
@@ -227,7 +233,7 @@ const AutomationsPage = () => {
               {form.trigger.type === 'status_changed' && (
                 <select className="input-field" aria-label="Trigger status" value={form.trigger.value} onChange={(event) => setForm({ ...form, trigger: { ...form.trigger, value: event.target.value } })}>
                   <option value="">anything</option>
-                  {STATUS_OPTIONS.map((option) => <option key={option.value}>{option.value}</option>)}
+                  <StatusOptions current={form.trigger.value} />
                 </select>
               )}
             </div>

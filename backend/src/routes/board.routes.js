@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { boardController } from '../controllers/board.controller.js';
+import { planningController } from '../controllers/planning.controller.js';
 import { authenticate, authorize } from '../middleware/auth.middleware.js';
 import { USER_ROLES } from '../models/user.model.js';
 
@@ -15,6 +16,14 @@ router.delete('/columns/:id', managers, boardController.deleteColumn);
 router.patch('/tasks/:id/field', boardController.setTaskField);
 router.post('/tasks/bulk', managers, boardController.bulkUpdate);
 router.post('/groups/rename', managers, boardController.renameGroup);
+
+router.get('/statuses', planningController.getStatuses);
+router.put('/statuses', managers, planningController.saveStatuses);
+router.get('/workload', managers, planningController.getWorkload);
+router.get('/tasks/:id/repeat', managers, planningController.getRepeat);
+router.put('/tasks/:id/repeat', managers, planningController.saveRepeat);
+router.get('/repeats', managers, planningController.getRepeats);
+router.delete('/repeats/:id', managers, planningController.stopRepeat);
 
 router.get('/automations', managers, boardController.getAutomations);
 router.post('/automations', managers, boardController.saveAutomation);

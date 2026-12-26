@@ -9,6 +9,7 @@ import { taskService } from '../services/taskService';
 import { projectService } from '../services/projectService';
 import { useToast } from '../hooks/useToast';
 import { formatDate, isTaskOverdue } from '../utils/date';
+import { statusOf } from '../utils/statusStore';
 import {
   ChevronLeft,
   ChevronRight,
@@ -312,7 +313,7 @@ export const CalendarPage = () => {
                                 setSelectedTaskId(task._id);
                                 setIsDetailsOpen(true);
                               }}
-                              title={`${task.taskKey}: ${task.title} (${task.status})`}
+                              title={`${task.taskKey}: ${task.title} (${statusOf(task.status).label})`}
                             >
                               <span className="pill-key">{task.taskKey}</span>
                               <span className="pill-title">{task.title}</span>

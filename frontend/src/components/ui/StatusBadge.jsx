@@ -1,4 +1,5 @@
 import React from 'react';
+import { useStatuses } from '../../utils/statusStore';
 
 export const StatusBadge = ({
   status,
@@ -7,6 +8,11 @@ export const StatusBadge = ({
   dot = true,
   className = ''
 }) => {
+  const taskStatus = useStatuses().find((item) => item.key === status);
+  if (taskStatus && !label) {
+    return <span className={`status-badge status-color-${taskStatus.color} badge-${size} ${className}`}>{taskStatus.label}</span>;
+  }
+
   const normalized = (status || 'default').toLowerCase().replace(/\s+/g, '_');
 
   const labelMap = {

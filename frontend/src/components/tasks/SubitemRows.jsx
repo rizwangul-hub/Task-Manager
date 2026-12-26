@@ -3,11 +3,13 @@ import { Plus, Trash2 } from 'lucide-react';
 import { taskService } from '../../services/taskService';
 import { useAuth } from '../../hooks/useAuth';
 import { useToast } from '../../hooks/useToast';
-import { STATUS_OPTIONS } from '../../utils/taskOptions';
+import StatusOptions from '../ui/StatusOptions';
+import { statusOf, useStatuses } from '../../utils/statusStore';
 
 const SubitemRows = ({ task, contacts, onCountChange }) => {
   const { canManageBoard, canEditTask } = useAuth();
   const canManage = canManageBoard();
+  useStatuses();
   const { toast } = useToast();
   const [items, setItems] = useState(null);
   const [error, setError] = useState('');
@@ -73,7 +75,7 @@ const SubitemRows = ({ task, contacts, onCountChange }) => {
       {!items && !error && <p className="text-muted">Loading subitems...</p>}
       {items?.length === 0 && !canManage && <p className="text-muted">No subitems.</p>}
       {items?.map((item) => {
-        const color = STATUS_OPTIONS.find((option) => option.value === item.status)?.color || 'gray';
+        const color = statusOf(item.status).color;
         const editable = canEditTask(item);
         return (
           <div className="board-subitem" key={item._id}>
@@ -92,7 +94,7 @@ const SubitemRows = ({ task, contacts, onCountChange }) => {
               disabled={!editable}
               onChange={(event) => change(item, { status: event.target.value })}
             >
-              {STATUS_OPTIONS.map((option) => <option key={option.value}>{option.value}</option>)}
+              <StatusOptions current={item.status} />
             </select>
             <select
               className="board-label-select"

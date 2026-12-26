@@ -171,6 +171,20 @@ class ApiClient {
     return this.request(endpoint, { ...options, method: 'GET' });
   }
 
+  /** Download through the normal request, so the login token is sent and refreshed. */
+  async downloadCsv(endpoint, params, name) {
+    const text = await this.get(endpoint, { params });
+    // The byte order mark makes Excel read names in every language correctly.
+    const url = window.URL.createObjectURL(new Blob(['\ufeff', text], { type: 'text/csv;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${name}-${new Date().toISOString().split('T')[0]}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.URL.revokeObjectURL(url);
+  }
+
   post(endpoint, body, options = {}) {
     return this.request(endpoint, {
       ...options,

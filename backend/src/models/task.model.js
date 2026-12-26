@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { isTaskStatus } from './taskStatus.model.js';
 
 export const TASK_STATUSES = {
   BACKLOG: 'Backlog',
@@ -83,8 +84,8 @@ const taskSchema = new mongoose.Schema(
     },
     status: {
       type: String,
-      enum: {
-        values: Object.values(TASK_STATUSES),
+      validate: {
+        validator: isTaskStatus,
         message: '{VALUE} is not a valid task status'
       },
       default: TASK_STATUSES.WORKING_ON_IT
@@ -209,6 +210,12 @@ const taskSchema = new mongoose.Schema(
         uploadedAt: { type: Date, default: Date.now }
       }
     ],
+    // Set on the copies that a repeating task creates.
+    repeatSchedule: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'RepeatSchedule',
+      default: null
+    },
     totalTimeSpentMinutes: {
       type: Number,
       default: 0,

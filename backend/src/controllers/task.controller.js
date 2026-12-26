@@ -1,5 +1,6 @@
 import { Task, TASK_STATUSES, TASK_PRIORITIES } from '../models/task.model.js';
 import mongoose from 'mongoose';
+import { getTaskStatuses, isKnownStatus, statusKeysIn, statusLabel } from '../models/taskStatus.model.js';
 import { Contact } from '../models/contact.model.js';
 import { Project } from '../models/project.model.js';
 import { User, USER_ROLES } from '../models/user.model.js';
@@ -56,7 +57,7 @@ export const taskController = {
       }
 
       // Status filter
-      if (req.query.status && Object.values(TASK_STATUSES).includes(req.query.status)) {
+      if (await isKnownStatus(req.query.status)) {
         query.status = req.query.status;
       }
 
@@ -527,7 +528,7 @@ export const taskController = {
       }
       const taskKey = keyCandidate;
 
-      const initialStatus = status && Object.values(TASK_STATUSES).includes(status) ? status : TASK_STATUSES.TO_DO;
+      const initialStatus = await isKnownStatus(status) ? status : TASK_STATUSES.TO_DO;
 
       const task = await Task.create({
         title: title.trim(),
@@ -684,7 +685,7 @@ export const taskController = {
           return next(new AppError('Members may only update status, dates, and task column values on tasks assigned to them.', 403));
         }
         if (status !== undefined) {
-          if (!Object.values(TASK_STATUSES).includes(status)) {
+          if (!await isKnownStatus(status)) {
             return next(new AppError('Valid task status is required.', 400));
           }
           task.status = status;
@@ -788,7 +789,7 @@ export const taskController = {
         task.customFields = customFields;
       }
 
-      if (status && Object.values(TASK_STATUSES).includes(status)) {
+      if (await isKnownStatus(status)) {
         task.status = status;
         task.completedAt = status === TASK_STATUSES.DONE ? (task.completedAt || new Date()) : null;
       }
@@ -980,11 +981,11 @@ export const taskController = {
     const { id } = req.params;
     const { status } = req.body;
 
-    if (!status || !Object.values(TASK_STATUSES).includes(status)) {
-      return next(new AppError('Valid task status is required.', 400));
-    }
-
     try {
+      if (!await isKnownStatus(status)) {
+        return next(new AppError('Valid task status is required.', 400));
+      }
+
       const task = await Task.findById(id).populate('project');
       if (!task) {
         return next(new AppError('Task not found.', 404));
@@ -1024,7 +1025,7 @@ export const taskController = {
 
       res.status(200).json({
         status: 'success',
-        message: `Task status updated to '${status}'.`,
+        message: `Task status updated to '${statusLabel(status)}'.`,
         data: {
           task: {
             id: task._id,
@@ -1119,17 +1120,10 @@ export const taskController = {
       ] = await Promise.all([
         Project.countDocuments(projectQuery),
         Task.countDocuments(taskQuery),
-        Task.countDocuments({ ...taskQuery, status: { $in: [TASK_STATUSES.BACKLOG, TASK_STATUSES.TO_DO] } }),
+        Task.countDocuments({ ...taskQuery, status: { $in: statusKeysIn('todo') } }),
         Task.countDocuments({
           ...taskQuery,
-          status: {
-            $in: [
-              TASK_STATUSES.WORKING_ON_IT,
-              TASK_STATUSES.IN_PROGRESS,
-              TASK_STATUSES.IN_REVIEW,
-              TASK_STATUSES.APPLIED
-            ]
-          }
+          status: { $in: statusKeysIn('active') }
         }),
         Task.countDocuments({ ...taskQuery, status: TASK_STATUSES.DONE }),
         Task.countDocuments({
@@ -1164,21 +1158,13 @@ export const taskController = {
             completed: completedTasks,
             overdue: overdueTasks
           },
-          statusDistribution: {
-            backlog: await Task.countDocuments({ ...taskQuery, status: TASK_STATUSES.BACKLOG }),
-            toDo: await Task.countDocuments({ ...taskQuery, status: TASK_STATUSES.TO_DO }),
-            inProgress: await Task.countDocuments({
-              ...taskQuery,
-              status: { $in: [TASK_STATUSES.WORKING_ON_IT, TASK_STATUSES.IN_PROGRESS] }
-            }),
-            blocked: await Task.countDocuments({
-              ...taskQuery,
-              status: { $in: [TASK_STATUSES.BLOCKED, TASK_STATUSES.STUCK] }
-            }),
-            inReview: await Task.countDocuments({ ...taskQuery, status: TASK_STATUSES.IN_REVIEW }),
-            applied: await Task.countDocuments({ ...taskQuery, status: TASK_STATUSES.APPLIED }),
-            done: completedTasks
-          },
+          statusDistribution: await Promise.all(getTaskStatuses().map(async ({ key, label, color, isHidden }) => ({
+            key,
+            label,
+            color,
+            isHidden,
+            count: await Task.countDocuments({ ...taskQuery, status: key })
+          }))),
           recentActivity: recentTasks.map((t) => t.toJSON()),
           upcomingDeadlines: upcomingTasks.map((t) => t.toJSON())
         }
@@ -1197,7 +1183,7 @@ export const taskController = {
       const query = { isArchived: req.query.archived === 'true' };
 
       if (req.query.project) query.project = req.query.project;
-      if (req.query.status && Object.values(TASK_STATUSES).includes(req.query.status)) query.status = req.query.status;
+      if (await isKnownStatus(req.query.status)) query.status = req.query.status;
       if (req.query.priority && Object.values(TASK_PRIORITIES).includes(req.query.priority)) query.priority = req.query.priority;
 
       if (req.query.assignee) {
@@ -1249,6 +1235,7 @@ export const taskController = {
         .populate('project', 'name projectKey')
         .populate('creator', 'name email')
         .populate('assignees', 'name email')
+        .populate('assignedContact', 'fullName')
         .sort({ createdAt: -1 })
         .limit(5000); // Guarded maximum limit
 
@@ -1263,21 +1250,23 @@ export const taskController = {
         'Assignees',
         'Creator',
         'Total Time Spent (Minutes)',
-        'Created At'
+        'Created At',
+        'Assigned Contact'
       ];
 
       const rows = tasks.map((t) => [
         t.taskKey,
         t.title,
         t.project?.name || '',
-        t.status,
+        statusLabel(t.status),
         t.priority,
         t.startDate ? new Date(t.startDate).toISOString().split('T')[0] : '',
         t.dueDate ? new Date(t.dueDate).toISOString().split('T')[0] : '',
         (t.assignees || []).map((a) => a.name).join('; '),
         t.creator?.name || '',
         t.totalTimeSpentMinutes || 0,
-        t.createdAt ? new Date(t.createdAt).toISOString().split('T')[0] : ''
+        t.createdAt ? new Date(t.createdAt).toISOString().split('T')[0] : '',
+        t.assignedContact?.fullName || ''
       ]);
 
       const csv = buildCsvString(headers, rows);

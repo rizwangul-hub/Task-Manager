@@ -10,6 +10,7 @@ import Modal from '../components/ui/Modal';
 import StatusBadge from '../components/ui/StatusBadge';
 import FormField from '../components/ui/FormField';
 import { taskService } from '../services/taskService';
+import { LABEL_HEX } from '../utils/taskOptions';
 import { projectService } from '../services/projectService';
 import { contactService } from '../services/contactService';
 import { whatsappService } from '../services/whatsappService';
@@ -368,7 +369,7 @@ export const DashboardPage = () => {
     overdue: 0
   };
 
-  const statusDistribution = stats?.statusDistribution || {};
+  const statusDistribution = Array.isArray(stats?.statusDistribution) ? stats.statusDistribution : [];
   const recentActivity = stats?.recentActivity || [];
   const upcomingDeadlines = stats?.upcomingDeadlines || [];
 
@@ -506,13 +507,14 @@ export const DashboardPage = () => {
           />
         ) : (
           <div className="status-bars-container">
-            {Object.entries(statusDistribution).map(([statusKey, count]) => (
-              <div key={statusKey} className="status-bar-row">
-                <span className="status-bar-label">{statusKey}</span>
+            {statusDistribution.filter((status) => status.count || !status.isHidden).map(({ key, label, color, count }) => (
+              <div key={key} className="status-bar-row">
+                <span className="status-bar-label">{label}</span>
                 <div className="status-bar-track">
                   <div
                     className="status-bar-fill"
                     style={{
+                      background: LABEL_HEX[color],
                       width: `${metrics.totalTasks > 0 ? (count / metrics.totalTasks) * 100 : 0}%`
                     }}
                   />
