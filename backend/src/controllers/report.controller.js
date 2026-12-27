@@ -1,3 +1,4 @@
+import { startOfDay } from '../utils/day.js';
 import mongoose from 'mongoose';
 import { Task, TASK_STATUSES } from '../models/task.model.js';
 import { statusKeysIn } from '../models/taskStatus.model.js';
@@ -76,7 +77,7 @@ export const reportController = {
       const overdueTasks = await Task.countDocuments({
         ...taskQuery,
         status: { $ne: TASK_STATUSES.DONE },
-        dueDate: { $lt: now }
+        dueDate: { $lt: startOfDay(now) }
       });
 
       // Completion Rate: (completed / total) * 100
@@ -114,7 +115,7 @@ export const reportController = {
           const pOverdue = await Task.countDocuments({
             ...pTaskQuery,
             status: { $ne: TASK_STATUSES.DONE },
-            dueDate: { $lt: now }
+            dueDate: { $lt: startOfDay(now) }
           });
           const pRate = pTotal > 0 ? Math.round((pDone / pTotal) * 100) : 0;
 
@@ -184,7 +185,7 @@ export const reportController = {
       const overdueTasksList = await Task.find({
         ...taskQuery,
         status: { $ne: TASK_STATUSES.DONE },
-        dueDate: { $lt: now }
+        dueDate: { $lt: startOfDay(now) }
       })
         .populate('project', 'name projectKey')
         .populate('assignees', 'name email')

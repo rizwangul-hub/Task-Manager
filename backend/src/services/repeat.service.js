@@ -1,3 +1,4 @@
+import { startOfDay } from '../utils/day.js';
 import mongoose from 'mongoose';
 import { Contact } from '../models/contact.model.js';
 import { Project } from '../models/project.model.js';
@@ -14,7 +15,7 @@ import { logger } from '../utils/logger.js';
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** Task dates are stored as midnight UTC. */
-export const startOfDay = (date) => new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+export { startOfDay };
 const addDays = (date, days) => new Date(date.getTime() + days * DAY_MS);
 
 const step = (date, { frequency, interval = 1, anchorDay }) => {

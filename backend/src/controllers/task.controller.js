@@ -15,6 +15,7 @@ import { notifyAssignedContact } from '../services/assignmentNotifier.service.js
 import { runAutomations } from '../services/automation.service.js';
 import { sendWhatsAppTaskNotification } from '../services/whatsappService.js';
 import { buildCsvString } from '../utils/csv.js';
+import { startOfDay } from '../utils/day.js';
 import { AppError } from '../middleware/errorHandler.js';
 
 const escapeRegex = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -33,6 +34,13 @@ const countSubitems = async (taskIds) => {
     }
   ]);
   return new Map(counts.map(({ _id, total, done }) => [_id.toString(), { total, done }]));
+};
+
+/** Tasks given to this login, or to the contact with the same email address. */
+const assignedToMe = async (user) => {
+  const email = user.email?.trim().toLowerCase();
+  const contacts = email ? await Contact.find({ email }).select('_id').lean() : [];
+  return { $or: [{ assignees: user._id }, { assignedContact: { $in: contacts.map(({ _id }) => _id) } }] };
 };
 
 export const taskController = {
@@ -69,7 +77,7 @@ export const taskController = {
       // Assignee filter
       if (req.query.assignee) {
         if (req.query.assignee === 'me') {
-          query.assignees = req.user._id;
+          query.$and = [...(query.$and || []), await assignedToMe(req.user)];
         } else {
           query.assignees = req.query.assignee;
         }
@@ -101,7 +109,7 @@ export const taskController = {
       // Due date quick filters (overdue, today)
       const now = new Date();
       if (req.query.dueFilter === 'overdue') {
-        query.dueDate = { $lt: now };
+        query.dueDate = { $lt: startOfDay(now) };
         query.status = { $ne: TASK_STATUSES.DONE };
       } else if (req.query.dueFilter === 'today') {
         const startOfDay = new Date(now);
@@ -1129,7 +1137,7 @@ export const taskController = {
         Task.countDocuments({
           ...taskQuery,
           status: { $ne: TASK_STATUSES.DONE },
-          dueDate: { $lt: now }
+          dueDate: { $lt: startOfDay(now) }
         }),
         Task.find(taskQuery)
           .sort({ updatedAt: -1 })
@@ -1139,7 +1147,7 @@ export const taskController = {
         Task.find({
           ...taskQuery,
           status: { $ne: TASK_STATUSES.DONE },
-          dueDate: { $gte: now }
+          dueDate: { $gte: startOfDay(now) }
         })
           .sort({ dueDate: 1 })
           .limit(5)
@@ -1187,7 +1195,8 @@ export const taskController = {
       if (req.query.priority && Object.values(TASK_PRIORITIES).includes(req.query.priority)) query.priority = req.query.priority;
 
       if (req.query.assignee) {
-        query.assignees = req.query.assignee === 'me' ? req.user._id : req.query.assignee;
+        if (req.query.assignee === 'me') query.$and = [await assignedToMe(req.user)];
+        else query.assignees = req.query.assignee;
       }
       if (req.query.contactId) {
         if (!mongoose.isValidObjectId(req.query.contactId)) {

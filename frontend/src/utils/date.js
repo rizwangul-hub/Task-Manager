@@ -4,7 +4,8 @@
 
 export const isTaskOverdue = (dueDate, status) => {
   if (!dueDate || status === 'Done') return false;
-  return new Date(dueDate).getTime() < Date.now();
+  // Due dates are saved as the start of a day, so today's tasks are not late yet
+  return new Date(dueDate).toISOString().slice(0, 10) < new Date().toISOString().slice(0, 10);
 };
 
 export const formatDate = (dateStr) => {

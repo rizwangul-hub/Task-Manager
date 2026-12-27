@@ -13,6 +13,7 @@ import {
   DEFAULT_STATUSES, TaskStatus, getTaskStatuses, isKnownStatus, loadTaskStatuses, statusKeysIn, statusLabel
 } from '../src/models/taskStatus.model.js';
 import { nextRepeatDate, runRepeatSchedules } from '../src/services/repeat.service.js';
+import { startOfDay } from '../src/utils/day.js';
 import { taskAssignmentEmailService } from '../src/services/taskAssignmentEmail.service.js';
 import { taskAssignmentNotificationService } from '../src/services/taskAssignmentNotification.service.js';
 
@@ -197,4 +198,34 @@ test('the CSV shows status names and the assigned contact', async (t) => {
   assert.match(body, /"Need help"/);
   assert.match(body, /"Sara"/);
   assert.match(body, /"'=1\+1"/);
+});
+
+test('a task due today is not overdue until the day has passed', async (t) => {
+  assert.equal(startOfDay(new Date('2026-12-27T09:16:00Z')).toISOString(), '2026-12-27T00:00:00.000Z');
+  let query;
+  t.mock.method(Task, 'find', (value) => { query = value; return chain([]); });
+  t.mock.method(Task, 'countDocuments', async () => 0);
+  t.mock.method(Task, 'aggregate', async () => []);
+  await call(taskController.getTasks, { query: { dueFilter: 'overdue' } });
+  assert.equal(query.dueDate.$lt.toISOString(), startOfDay(new Date()).toISOString());
+});
+
+test('My Work includes tasks given to the contact with the same email', async (t) => {
+  const contact = { _id: id() };
+  const queries = [];
+  let contactQuery;
+  t.mock.method(Contact, 'find', (value) => { contactQuery = value; return chain([contact]); });
+  t.mock.method(Task, 'find', (value) => { queries.push(value); return chain([]); });
+  t.mock.method(Task, 'countDocuments', async () => 0);
+  t.mock.method(Task, 'aggregate', async () => []);
+  const user = { ...admin, email: 'Me@Example.com' };
+  for (const handler of [taskController.getTasks, taskController.exportTasksCsv]) {
+    await call(handler, { user, query: { assignee: 'me', search: 'rent' } });
+  }
+  assert.deepEqual(contactQuery, { email: 'me@example.com' });
+  for (const query of queries) {
+    assert.deepEqual(query.$and[0].$or, [{ assignees: admin._id }, { assignedContact: { $in: [contact._id] } }]);
+    assert.equal(query.$or.length, 3);
+  }
+  assert.equal(queries.length, 2);
 });

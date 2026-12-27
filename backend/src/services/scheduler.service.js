@@ -10,6 +10,7 @@ import { taskAssignmentNotificationService } from './taskAssignmentNotification.
 import { taskAssignmentEmailService } from './taskAssignmentEmail.service.js';
 import { runOverdueAutomations } from './automation.service.js';
 import { runRepeatSchedules } from './repeat.service.js';
+import { startOfDay } from '../utils/day.js';
 
 let cronTask = null;
 let taskWhatsAppOutboxTimer = null;
@@ -24,7 +25,7 @@ export async function checkDeadlinesAndOverdue() {
     [
       'deadlineAlertSent',
       {
-        dueDate: { $gte: now, $lte: next24Hours },
+        dueDate: { $gte: startOfDay(now), $lte: next24Hours },
         deadlineAlertSent: { $ne: true }
       },
       false
@@ -32,7 +33,7 @@ export async function checkDeadlinesAndOverdue() {
     [
       'overdueAlertSent',
       {
-        dueDate: { $lt: now },
+        dueDate: { $lt: startOfDay(now) },
         overdueAlertSent: { $ne: true }
       },
       true
@@ -117,11 +118,11 @@ export const schedulerService = {
     try {
       const emailAlerts = await checkDeadlinesAndOverdue();
 
-      // 1. Process Overdue Tasks: dueDate < now, status != Done, isArchived != true
+      // 1. Process Overdue Tasks: dueDate before today, status != Done, isArchived != true
       const overdueTasks = await Task.find({
         isArchived: false,
         status: { $ne: TASK_STATUSES.DONE },
-        dueDate: { $ne: null, $lt: now }
+        dueDate: { $ne: null, $lt: startOfDay(now) }
       })
         .populate('project', 'name')
         .limit(100);
@@ -162,7 +163,7 @@ export const schedulerService = {
         isArchived: false,
         reminderSent: false,
         status: { $ne: TASK_STATUSES.DONE },
-        dueDate: { $gte: now, $lte: dueSoonWindow }
+        dueDate: { $gte: startOfDay(now), $lte: dueSoonWindow }
       })
         .populate('project', 'name projectKey')
         .limit(500);
