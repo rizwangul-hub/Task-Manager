@@ -416,12 +416,39 @@ export const emailService = {
       return { subject, text, html };
     },
 
+    contactDueReminder: ({ contactName, taskTitle, taskKey, projectName, dueDate, isOverdue }) => {
+      const title = String(taskTitle || '').replace(/[\r\n]+/g, ' ');
+      const subject = `${isOverdue ? '[Overdue]' : '[Reminder]'} ${taskKey}: ${title}`;
+      const heading = isOverdue ? 'Your task is overdue' : 'Your task is due soon';
+      const when = `${isOverdue ? 'Was due on' : 'Due date'}: ${dueDate}`;
+      const closing = 'If it is finished or you need more time, please tell your manager.';
+      const text = [
+        `Hello ${contactName},`, '', `${heading}.`, '', `Task: ${title} (${taskKey})`,
+        ...(projectName ? [`Project: ${projectName}`] : []), when, '', closing
+      ].join('\n');
+      const color = isOverdue ? '#dc2626' : '#d97706';
+      const html = wrapInEmailLayout(
+        escapeHtml(subject),
+        `
+        <span class="task-badge">${escapeHtml(taskKey)}</span>
+        <h2 style="margin-top: 4px; margin-bottom: 12px; font-size: 20px; color: ${color};">${heading}</h2>
+        <p>Hello ${escapeHtml(contactName)},</p>
+        <div style="background: #f8fafc; border-left: 4px solid ${color}; padding: 12px 16px; margin: 16px 0; border-radius: 4px;">
+          <h3 style="margin: 0 0 6px 0; font-size: 16px;">${escapeHtml(title)}</h3>
+          <p style="margin: 0; font-size: 14px; color: #475569;">${projectName ? `Project: ${escapeHtml(projectName)}<br>` : ''}${escapeHtml(when)}</p>
+        </div>
+        <p>${closing}</p>
+        `
+      );
+      return { subject, text, html };
+    },
+
     dueReminder: ({ taskTitle, taskKey, projectName, dueDate, isOverdue, actionUrl }) => {
       const prefix = isOverdue ? '[OVERDUE ALERT]' : '[DUE DATE REMINDER]';
-      const subject = `${prefix} ${taskKey}: ${taskTitle}`;
+      const subject = `${prefix} ${taskKey}: ${String(taskTitle || '').replace(/[\r\n]+/g, ' ')}`;
       const text = `Task ${taskKey}: "${taskTitle}" in project "${projectName}" is ${isOverdue ? 'OVERDUE' : 'due soon'} (${dueDate}). View task: ${actionUrl}`;
       const html = wrapInEmailLayout(
-        subject,
+        escapeHtml(subject),
         `
         <span class="task-badge" style="background: ${isOverdue ? '#fee2e2' : '#fef3c7'}; color: ${isOverdue ? '#dc2626' : '#d97706'};">
           ${isOverdue ? 'ACTION REQUIRED: OVERDUE' : 'UPCOMING DEADLINE'}
@@ -429,7 +456,7 @@ export const emailService = {
         <h2 style="margin-top: 4px; margin-bottom: 12px; font-size: 20px; color: ${isOverdue ? '#dc2626' : '#d97706'};">
           ${isOverdue ? 'Deliverable is Overdue' : 'Upcoming Task Deadline'}
         </h2>
-        <p>This is a reminder that task <strong>${taskKey}: ${taskTitle}</strong> in project <em>${projectName}</em> is scheduled for <strong>${dueDate}</strong>.</p>
+        <p>This is a reminder that task <strong>${escapeHtml(taskKey)}: ${escapeHtml(taskTitle)}</strong> in project <em>${escapeHtml(projectName)}</em> is scheduled for <strong>${dueDate}</strong>.</p>
         <a href="${actionUrl}" class="btn" style="background: ${isOverdue ? '#dc2626' : '#2563eb'};">Review Deliverable</a>
         `
       );

@@ -44,58 +44,77 @@ export async function checkDeadlinesAndOverdue() {
       isArchived: false,
       status: { $nin: [TASK_STATUSES.DONE, 'Completed'] }
     })
+      .select('+alertEmailsSentTo')
       .populate('assignees', 'name email')
+      .populate('assignedContact', 'fullName email isActive')
       .populate('creator', 'name email')
       .populate('project', 'name')
       .limit(500);
 
     for (const task of tasks) {
-      const recipientsSet = new Set(
-        (task.assignees || []).map((assignee) => assignee.email?.trim()).filter(Boolean)
-      );
-      if (task.creator?.email) recipientsSet.add(task.creator.email.trim());
-      if (adminEmail) recipientsSet.add(adminEmail.trim());
-      if (env.EMAIL?.emailUser) recipientsSet.add(env.EMAIL.emailUser.trim());
-      const recipients = [...recipientsSet];
+      const contact = task.assignedContact?.isActive ? task.assignedContact : null;
+      const contactEmail = contact?.email?.trim().toLowerCase();
+      const recipients = [...new Set([
+        contactEmail,
+        ...(task.assignees || []).map((assignee) => assignee.email),
+        task.creator?.email,
+        adminEmail,
+        env.EMAIL?.emailUser
+      ].map((email) => email?.trim().toLowerCase()).filter(Boolean))];
 
       if (!recipients.length) {
         logger.warn(`[SCHEDULER] No email recipient available for ${alertType} task ${task.taskKey}.`);
         continue;
       }
 
-      const emailTemplate = emailService.templates.dueReminder({
+      const details = {
         taskTitle: task.title,
         taskKey: task.taskKey,
-        projectName: task.project?.name || 'Project',
-        dueDate: new Date(task.dueDate).toLocaleDateString(),
-        isOverdue,
-        actionUrl: `${env.FRONTEND_URL}/all-tasks`
-      });
+        projectName: task.project?.name || '',
+        dueDate: new Date(task.dueDate).toLocaleDateString('en-GB', {
+          day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC'
+        }),
+        isOverdue
+      };
+      const alreadyTold = new Set(task.alertEmailsSentTo || []);
+      const told = [];
       let allEmailsSent = true;
 
       for (const recipient of recipients) {
+        const mark = `${alertType}:${recipient}`;
+        if (alreadyTold.has(mark)) continue;
+        // Contacts have no login, so their email carries no link to the app
+        const template = recipient === contactEmail
+          ? emailService.templates.contactDueReminder({ ...details, contactName: contact.fullName })
+          : emailService.templates.dueReminder({
+              ...details,
+              projectName: details.projectName || 'Project',
+              actionUrl: `${env.FRONTEND_URL}/all-tasks`
+            });
         try {
-          const result = await emailService.sendEmail({
-            to: recipient,
-            subject: emailTemplate.subject,
-            html: emailTemplate.html,
-            text: emailTemplate.text
-          });
+          const result = await emailService.sendEmail({ to: recipient, ...template });
           if (result.success) {
             sentCount++;
+            told.push(mark);
           } else {
             allEmailsSent = false;
             logger.warn(`[SCHEDULER] ${alertType} email was not sent for task ${task.taskKey}: ${result.reason || 'unknown reason'}.`);
           }
         } catch (error) {
           allEmailsSent = false;
-          logger.error(`[SCHEDULER] ${alertType} email failed for task ${task.taskKey} to ${recipient}: ${error.message}`);
+          logger.error(`[SCHEDULER] ${alertType} email failed for task ${task.taskKey}: ${error.message}`);
         }
       }
 
-      if (allEmailsSent) {
-        task[alertType] = true;
-        await task.save();
+      // Remember who was told, so a retry only goes to the addresses that failed
+      if (told.length || allEmailsSent) {
+        await Task.updateOne(
+          { _id: task._id, dueDate: task.dueDate },
+          {
+            $addToSet: { alertEmailsSentTo: { $each: told } },
+            ...(allEmailsSent ? { $set: { [alertType]: true } } : {})
+          }
+        );
       }
     }
   }

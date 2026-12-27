@@ -13,6 +13,8 @@ import {
   DEFAULT_STATUSES, TaskStatus, getTaskStatuses, isKnownStatus, loadTaskStatuses, statusKeysIn, statusLabel
 } from '../src/models/taskStatus.model.js';
 import { nextRepeatDate, runRepeatSchedules } from '../src/services/repeat.service.js';
+import { emailService } from '../src/services/email.service.js';
+import { checkDeadlinesAndOverdue } from '../src/services/scheduler.service.js';
 import { startOfDay } from '../src/utils/day.js';
 import { taskAssignmentEmailService } from '../src/services/taskAssignmentEmail.service.js';
 import { taskAssignmentNotificationService } from '../src/services/taskAssignmentNotification.service.js';
@@ -228,4 +230,63 @@ test('My Work includes tasks given to the contact with the same email', async (t
     assert.equal(query.$or.length, 3);
   }
   assert.equal(queries.length, 2);
+});
+
+const reminderCheck = (t, tasks, failFor = []) => {
+  const sent = [];
+  const updates = [];
+  const queries = [];
+  t.mock.method(Task, 'find', (query) => { queries.push(query); return chain(query.overdueAlertSent ? tasks : []); });
+  t.mock.method(Task, 'updateOne', async (filter, update) => { updates.push({ filter, update }); });
+  t.mock.method(emailService, 'sendEmail', async (message) => {
+    if (failFor.includes(message.to)) return { success: false, reason: 'refused' };
+    sent.push(message);
+    return { success: true };
+  });
+  return { sent, updates, queries };
+};
+const lateTask = (extra) => ({
+  _id: id(), taskKey: 'T-9', title: 'Fix <b>door</b>', dueDate: day('2026-12-20'), assignees: [], creator: { email: 'Boss@shop.co.uk' },
+  assignedContact: { fullName: 'Sana', email: 'sana@shop.co.uk', isActive: true }, alertEmailsSentTo: [], ...extra
+});
+
+test('the person given the task gets the overdue email, without a link they cannot open', async (t) => {
+  const { sent, updates } = reminderCheck(t, [lateTask()]);
+  await checkDeadlinesAndOverdue();
+  const toContact = sent.filter(({ to }) => to === 'sana@shop.co.uk');
+  assert.equal(toContact.length, 1);
+  assert.match(toContact[0].text, /Hello Sana[\s\S]*overdue[\s\S]*20 December 2026/);
+  assert.doesNotMatch(toContact[0].html, /<b>door|all-tasks/);
+  const toBoss = sent.filter(({ to }) => to === 'boss@shop.co.uk');
+  assert.equal(toBoss.length, 1);
+  assert.doesNotMatch(toBoss[0].html, /<b>door/);
+  assert.equal(updates[0].update.$set.overdueAlertSent, true);
+});
+
+test('an address that fails is retried without emailing everyone again', async (t) => {
+  const task = lateTask();
+  const { sent, updates } = reminderCheck(t, [task], ['sana@shop.co.uk']);
+  await checkDeadlinesAndOverdue();
+  assert.equal(updates[0].update.$set, undefined);
+  task.alertEmailsSentTo = updates[0].update.$addToSet.alertEmailsSentTo.$each;
+  assert.ok(task.alertEmailsSentTo.includes('overdueAlertSent:boss@shop.co.uk'));
+  const before = sent.length;
+  await checkDeadlinesAndOverdue();
+  assert.equal(sent.length, before);
+});
+
+test('contacts who are inactive or have no email are left out', async (t) => {
+  const { sent } = reminderCheck(t, [
+    lateTask({ assignedContact: { fullName: 'Old', email: 'old@shop.co.uk', isActive: false } }),
+    lateTask({ assignedContact: { fullName: 'None', email: '', isActive: true } })
+  ]);
+  await checkDeadlinesAndOverdue();
+  assert.ok(sent.every(({ to }) => to && to !== 'old@shop.co.uk'));
+});
+
+test('giving a task to someone else lets that person be reminded', async () => {
+  const task = Task.hydrate({ _id: id(), title: 'A', taskKey: 'T-1', creator: id(), assignedContact: id(), overdueAlertSent: true });
+  task.assignedContact = id();
+  await new Promise((resolve, reject) => Task.schema.s.hooks.execPre('save', task, [], (error) => (error ? reject(error) : resolve())));
+  assert.equal(task.overdueAlertSent, false);
 });

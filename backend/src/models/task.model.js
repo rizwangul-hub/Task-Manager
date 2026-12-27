@@ -158,6 +158,8 @@ const taskSchema = new mongoose.Schema(
       type: Boolean,
       default: false
     },
+    // Who already got each reminder email for the current due date, as "alert:address".
+    alertEmailsSentTo: { type: [String], default: [], select: false },
     // Overdue automations that already ran for the current due date.
     overdueAutomations: { type: [mongoose.Schema.Types.ObjectId], default: [], select: false },
     whatsappNotificationSent: {
@@ -259,6 +261,12 @@ taskSchema.pre('save', function (next) {
     this.deadlineAlertSent = false;
     this.overdueAlertSent = false;
     this.set('overdueAutomations', []);
+    this.set('alertEmailsSentTo', []);
+  }
+  // Someone new on the task needs the reminders too; people already told are skipped.
+  if (!this.isNew && this.isModified('assignedContact') && this.assignedContact) {
+    this.deadlineAlertSent = false;
+    this.overdueAlertSent = false;
   }
   next();
 });
