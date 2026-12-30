@@ -13,6 +13,9 @@ import { contactService } from '../../services/contactService';
 import { userService } from '../../services/userService';
 import { useAuth } from '../../hooks/useAuth';
 import { useToast } from '../../hooks/useToast';
+import { useTimer } from '../../context/timerContextDef';
+import { TaskTimer } from '../timer/TimerControls';
+import { REMINDER_OPTIONS } from '../../utils/taskOptions';
 import { formatWhatsAppNumber } from '../../utils/phone';
 import {
   formatDate,
@@ -369,6 +372,26 @@ export const TaskDetailsModal = ({
       toast.error(err.message || 'Failed to remove attachment.');
     }
   };
+
+  const handleReminderChange = async (reminderDays) => {
+    const previous = task.reminderDays;
+    setTask((prev) => ({ ...prev, reminderDays }));
+    try {
+      await taskService.updateTask(taskId, { reminderDays });
+      toast.success('Reminder saved.');
+    } catch (err) {
+      setTask((prev) => ({ ...prev, reminderDays: previous }));
+      toast.error(err.message || 'Could not save the reminder.');
+    }
+  };
+
+  // A timer stopped anywhere in the app belongs in this list too
+  const { lastStopped } = useTimer();
+  useEffect(() => {
+    if (!lastStopped || lastStopped.taskId !== taskId) return;
+    setTask((prev) => (prev ? { ...prev, totalTimeSpentMinutes: lastStopped.totalTimeSpentMinutes } : prev));
+    loadTimeEntries();
+  }, [lastStopped, taskId, loadTimeEntries]);
 
   // Log Time
   const handleLogTime = async (e) => {
@@ -815,6 +838,12 @@ export const TaskDetailsModal = ({
                         {formatDate(task.dueDate)} {overdue && '(Overdue)'}
                       </span>
                     </div>
+                    <div className="date-row">
+                      <label className="date-label" htmlFor="task-reminder">Reminder:</label>
+                      <select id="task-reminder" className="filter-select" value={task.reminderDays ?? 1} disabled={!canManage} onChange={(event) => handleReminderChange(Number(event.target.value))}>
+                        {REMINDER_OPTIONS.map(([days, name]) => <option key={days} value={days}>{name}</option>)}
+                      </select>
+                    </div>
                   </div>
                 </div>
 
@@ -1065,10 +1094,8 @@ export const TaskDetailsModal = ({
                   <span className="time-stat-value">{formatMinutesToHours(task.totalTimeSpentMinutes)}</span>
                 </div>
                 <div className="time-stat">
-                  <span className="time-stat-label">Decimal Hours</span>
-                  <span className="time-stat-value">
-                    {( (task.totalTimeSpentMinutes || 0) / 60 ).toFixed(2)} hrs
-                  </span>
+                  <span className="time-stat-label">Timer</span>
+                  <TaskTimer task={task} disabled={!canEditTask(task)} />
                 </div>
               </div>
 

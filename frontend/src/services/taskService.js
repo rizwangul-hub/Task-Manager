@@ -112,6 +112,10 @@ export const taskService = {
   },
 
   // --- Phase 3: Time Tracking ---
+  getTimer: () => apiClient.get('/tasks/timer'),
+  startTimer: (taskId) => apiClient.post(`/tasks/${taskId}/timer/start`),
+  stopTimer: () => apiClient.post('/tasks/timer/stop'),
+
   getTimeEntries: async (taskId) => {
     return apiClient.get(`/tasks/${taskId}/time-entries`);
   },

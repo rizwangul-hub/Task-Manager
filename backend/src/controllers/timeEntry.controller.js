@@ -2,6 +2,7 @@ import { Task } from '../models/task.model.js';
 import { TimeEntry } from '../models/timeEntry.model.js';
 import { TaskEvent, TASK_EVENT_ACTIONS } from '../models/taskEvent.model.js';
 import { USER_ROLES } from '../models/user.model.js';
+import { logTime, refreshTotalTime } from '../services/timeLog.service.js';
 import { AppError } from '../middleware/errorHandler.js';
 
 export const timeEntryController = {
@@ -82,30 +83,12 @@ export const timeEntryController = {
         return next(new AppError('Invalid date provided for time entry.', 400));
       }
 
-      const timeEntry = await TimeEntry.create({
-        task: task._id,
-        project: task.project._id || task.project,
-        user: req.user._id,
-        durationMinutes: parsedMinutes,
+      const timeEntry = await logTime({
+        task,
+        user: req.user,
+        minutes: parsedMinutes,
         description: (description || '').trim(),
         date: entryDate
-      });
-
-      // Update total time in task
-      task.totalTimeSpentMinutes = (task.totalTimeSpentMinutes || 0) + parsedMinutes;
-      await task.save();
-
-      // Audit log event
-      await TaskEvent.logEvent({
-        task: task._id,
-        project: task.project._id || task.project,
-        user: req.user._id,
-        action: TASK_EVENT_ACTIONS.TIME_LOGGED,
-        details: {
-          entryId: timeEntry._id,
-          durationMinutes: parsedMinutes,
-          description: (description || '').trim()
-        }
       });
 
       const populated = await TimeEntry.findById(timeEntry._id).populate('user', 'name email role');
@@ -144,12 +127,8 @@ export const timeEntryController = {
       }
 
       const task = await Task.findById(id);
-      if (task) {
-        task.totalTimeSpentMinutes = Math.max(0, (task.totalTimeSpentMinutes || 0) - entry.durationMinutes);
-        await task.save();
-      }
-
       await TimeEntry.deleteOne({ _id: entry._id });
+      if (task) await refreshTotalTime(task);
 
       // Audit log event
       if (task) {

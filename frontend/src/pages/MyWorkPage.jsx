@@ -27,7 +27,7 @@ import {
 } from 'lucide-react';
 
 export const MyWorkPage = () => {
-  const { user } = useAuth();
+  const { user, canEditTask } = useAuth();
   useStatuses();
   const { toast } = useToast();
 
@@ -69,6 +69,17 @@ export const MyWorkPage = () => {
   useEffect(() => {
     fetchMyTasks();
   }, [fetchMyTasks]);
+
+  const handleDateChange = async (task, changes) => {
+    const previous = tasks;
+    setTasks((current) => current.map((item) => (item._id === task._id ? { ...item, ...changes } : item)));
+    try {
+      await taskService.updateTask(task._id, changes);
+    } catch (err) {
+      setTasks(previous);
+      toast.error(err.message || 'Could not change the date.');
+    }
+  };
 
   const handleStatusChange = async (taskId, newStatus) => {
     const originalTasks = [...tasks];
@@ -221,6 +232,8 @@ export const MyWorkPage = () => {
         <TimelineView
           tasks={tasks}
           onSelectTask={handleOpenDetails}
+          onDateChange={handleDateChange}
+          canEdit={canEditTask}
         />
       ) : (
         /* Table View */

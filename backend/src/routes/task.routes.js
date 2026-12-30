@@ -3,6 +3,7 @@ import { taskController } from '../controllers/task.controller.js';
 import { taskEventController } from '../controllers/taskEvent.controller.js';
 import { commentController } from '../controllers/comment.controller.js';
 import { attachmentController } from '../controllers/attachment.controller.js';
+import { timerController } from '../controllers/timer.controller.js';
 import { timeEntryController } from '../controllers/timeEntry.controller.js';
 import { uploadAttachment } from '../middleware/upload.middleware.js';
 import { authenticate, authorize } from '../middleware/auth.middleware.js';
@@ -12,6 +13,11 @@ const router = Router();
 
 // Protect all task routes
 router.use(authenticate);
+
+// The person's running timer (placed before /:id)
+router.get('/timer', timerController.getTimer);
+router.post('/timer/stop', timerController.stopTimer);
+router.post('/:id/timer/start', timerController.startTimer);
 
 // List tasks with filtering and pagination
 router.get('/', taskController.getTasks);

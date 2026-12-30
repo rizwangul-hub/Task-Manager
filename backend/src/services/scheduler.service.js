@@ -1,5 +1,5 @@
 import cron from 'node-cron';
-import { Task, TASK_STATUSES } from '../models/task.model.js';
+import { Task, REMINDER_DAYS, TASK_STATUSES } from '../models/task.model.js';
 import { NotificationOutbox, OUTBOX_STATUSES } from '../models/notificationOutbox.model.js';
 import { Notification, NOTIFICATION_TYPES, EMAIL_DELIVERY_STATUSES } from '../models/notification.model.js';
 import { emailService } from './email.service.js';
@@ -17,6 +17,21 @@ import { User } from '../models/user.model.js';
 let cronTask = null;
 let taskWhatsAppOutboxTimer = null;
 
+const DAY = 24 * 60 * 60 * 1000;
+
+/** Tasks whose own reminder day has come and whose due day has not passed. */
+const reminderDue = (now) => {
+  const today = startOfDay(now);
+  return {
+    dueDate: { $gte: today },
+    $or: REMINDER_DAYS.filter((days) => days >= 0).map((days) => ({
+      // Tasks from before this setting have no value and keep the standard one day
+      reminderDays: days === 1 ? { $in: [1, null] } : days,
+      dueDate: { $lt: new Date(today.getTime() + (days + 1) * DAY) }
+    }))
+  };
+};
+
 const lower = (email) => email?.trim().toLowerCase() || '';
 
 /** Bell alerts for due tasks: the people doing the task, or its creator when none of them has a login. */
@@ -26,7 +41,7 @@ async function sendDueBells(tasks, userIdByEmail, { type, prefix, title }) {
     const people = new Set([...(task.assignees || []).map((user) => (user._id || user).toString()), ...(contactUser ? [contactUser] : [])]);
     if (!people.size && task.creator) people.add((task.creator._id || task.creator).toString());
     const day = new Date(task.dueDate).toISOString().slice(0, 10);
-    return [...people].map((recipientId) => ({ task, recipientId, dedupKey: `${prefix}-${task._id}-${recipientId}-${day}` }));
+    return [...people].map((recipientId) => ({ task, recipientId, dedupKey: `${prefix}-${task._id}-${recipientId}-${day}${prefix === 'deadline-near' ? `-${task.reminderDays ?? 1}` : ''}` }));
   });
   if (!alerts.length) return 0;
   const sent = await Notification.find({ dedupKey: { $in: alerts.map(({ dedupKey }) => dedupKey) } }).select('dedupKey').lean();
@@ -50,7 +65,6 @@ async function sendDueBells(tasks, userIdByEmail, { type, prefix, title }) {
 
 export async function checkDeadlinesAndOverdue() {
   const now = new Date();
-  const next24Hours = new Date(now.getTime() + 24 * 60 * 60 * 1000);
   const adminEmail = process.env.INITIAL_ADMIN_EMAIL || env.EMAIL.emailUser;
   let sentCount = 0;
   let mutedEmails = null;
@@ -59,7 +73,7 @@ export async function checkDeadlinesAndOverdue() {
     [
       'deadlineAlertSent',
       {
-        dueDate: { $gte: startOfDay(now), $lte: next24Hours },
+        ...reminderDue(now),
         deadlineAlertSent: { $ne: true }
       },
       false
@@ -168,7 +182,6 @@ export const schedulerService = {
   runDueRemindersCheck: async () => {
     logger.info('[SCHEDULER] Checking for upcoming deadlines and overdue tasks...');
     const now = new Date();
-    const dueSoonWindow = new Date(now.getTime() + 24 * 60 * 60 * 1000);
 
     let processedCount = 0;
 
@@ -190,7 +203,7 @@ export const schedulerService = {
         isArchived: false,
         reminderSent: false,
         status: { $ne: TASK_STATUSES.DONE },
-        dueDate: { $gte: startOfDay(now), $lte: dueSoonWindow }
+        ...reminderDue(now)
       })
         .populate('assignedContact', 'email')
         .limit(500);

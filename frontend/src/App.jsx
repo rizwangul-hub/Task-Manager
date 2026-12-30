@@ -3,6 +3,7 @@ import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import { ToastProvider } from './context/ToastContext';
 import { AuthProvider } from './context/AuthContext';
 import { NotificationProvider } from './context/NotificationContext';
+import { TimerProvider } from './context/TimerContext';
 import ProtectedRoute from './components/navigation/ProtectedRoute';
 import MainLayout from './layouts/MainLayout';
 import LoginPage from './pages/LoginPage';
@@ -27,6 +28,7 @@ function App() {
     <ToastProvider>
       <AuthProvider>
         <NotificationProvider>
+          <TimerProvider>
           <BrowserRouter>
             <Routes>
               {/* Public authentication route */}
@@ -59,6 +61,7 @@ function App() {
               </Route>
             </Routes>
           </BrowserRouter>
+          </TimerProvider>
         </NotificationProvider>
       </AuthProvider>
     </ToastProvider>

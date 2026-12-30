@@ -59,6 +59,7 @@ const createCopy = async (schedule, today) => {
     description: source.description,
     assignees: source.assignees,
     priority: source.priority,
+    reminderDays: source.reminderDays,
     customFields: (source.customFields || []).map(({ key, label, type, value }) => ({ key, label, type, value })),
     dueDate: addDays(today, schedule.dueInDays || 0),
     repeatSchedule: schedule._id

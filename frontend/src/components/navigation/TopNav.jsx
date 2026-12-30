@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../hooks/useAuth';
 import { useToast } from '../../hooks/useToast';
 import NotificationBell from './NotificationBell';
+import { RunningTimerPill } from '../timer/TimerControls';
 import {
   Menu,
   Search,
@@ -150,6 +151,7 @@ export const TopNav = ({ onOpenMobileSidebar, apiStatus, isSidebarHidden, onTogg
         </div>
 
         {/* Notifications Dropdown */}
+        <RunningTimerPill />
         <NotificationBell onOpen={() => setShowUserMenu(false)} />
 
         {/* Back to Central Portal Button */}

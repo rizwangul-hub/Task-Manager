@@ -9,7 +9,7 @@ const ALERTS = [
   ['taskComments', 'Someone writes an update', 'On tasks I created or am assigned to'],
   ['taskStatusChanged', 'The status changes', 'On tasks I created or am assigned to'],
   ['taskDueDate', 'The due date changes', 'On tasks assigned to me'],
-  ['overdueReminders', 'A task is due soon or overdue', 'Up to 24 hours before the due day, and when it has passed']
+  ['overdueReminders', 'A task is due soon or overdue', 'On the reminder day of the task, and when the due day has passed']
 ];
 
 const AlertPreferences = () => {

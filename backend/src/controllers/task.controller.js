@@ -1,4 +1,4 @@
-import { Task, TASK_STATUSES, TASK_PRIORITIES } from '../models/task.model.js';
+import { Task, REMINDER_DAYS, TASK_STATUSES, TASK_PRIORITIES } from '../models/task.model.js';
 import mongoose from 'mongoose';
 import { getTaskStatuses, isKnownStatus, statusKeysIn, statusLabel } from '../models/taskStatus.model.js';
 import { Contact } from '../models/contact.model.js';
@@ -429,7 +429,8 @@ export const taskController = {
       status,
       priority,
       startDate,
-      dueDate
+      dueDate,
+      reminderDays
     } = req.body;
 
     if (typeof title !== 'string' || !title.trim()) {
@@ -553,6 +554,7 @@ export const taskController = {
         contactAssignedAt: assignedContact ? new Date() : null,
         status: initialStatus,
         priority: priority && Object.values(TASK_PRIORITIES).includes(priority) ? priority : TASK_PRIORITIES.MEDIUM,
+        ...(REMINDER_DAYS.includes(reminderDays) ? { reminderDays } : {}),
         startDate: startDate ? new Date(startDate) : null,
         dueDate: dueDate ? new Date(dueDate) : null,
         completedAt: initialStatus === TASK_STATUSES.DONE ? new Date() : null
@@ -665,6 +667,7 @@ export const taskController = {
       startDate,
       dueDate,
       groupTitle,
+      reminderDays,
       customFields
     } = req.body;
 
@@ -804,6 +807,11 @@ export const taskController = {
         task.completedAt = status === TASK_STATUSES.DONE ? (task.completedAt || new Date()) : null;
       }
 
+      if (reminderDays !== undefined) {
+        if (!REMINDER_DAYS.includes(reminderDays)) return next(new AppError('Choose a reminder from the list.', 400));
+        task.reminderDays = reminderDays;
+      }
+
       if (typeof groupTitle === 'string' && groupTitle.trim()) task.groupTitle = groupTitle.trim().slice(0, 80);
 
       if (priority && Object.values(TASK_PRIORITIES).includes(priority)) {
@@ -882,6 +890,17 @@ export const taskController = {
           user: req.user._id,
           action: TASK_EVENT_ACTIONS.PRIORITY_CHANGED,
           details: { previousValue: prevPriority, newValue: task.priority }
+        });
+      }
+
+      const newStartDate = task.startDate ? task.startDate.toISOString().split('T')[0] : null;
+      if (newStartDate !== prevStartDate) {
+        await TaskEvent.logEvent({
+          task: task._id,
+          project: task.project?._id || task.project,
+          user: req.user._id,
+          action: TASK_EVENT_ACTIONS.START_DATE_CHANGED,
+          details: { previousValue: prevStartDate, newValue: newStartDate }
         });
       }
 

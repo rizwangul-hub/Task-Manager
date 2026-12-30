@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import StatusOptions from '../ui/StatusOptions';
-import { PRIORITY_OPTIONS } from '../../utils/taskOptions';
+import { PRIORITY_OPTIONS, REMINDER_OPTIONS } from '../../utils/taskOptions';
 
 const BoardBulkBar = ({ count, contacts, groupNames, onApply, onClear }) => {
   const [busy, setBusy] = useState(false);
@@ -55,6 +55,10 @@ const BoardBulkBar = ({ count, contacts, groupNames, onApply, onClear }) => {
       <label>
         Due <input type="date" aria-label="Set due date" disabled={busy} onChange={(event) => { if (event.target.value.length === 10 && event.target.value > '2000') void apply({ dueDate: event.target.value }); }} />
       </label>
+      <select aria-label="Set reminder" value="" disabled={busy} onChange={(event) => apply({ reminderDays: Number(event.target.value) })}>
+        <option value="" disabled>Reminder</option>
+        {REMINDER_OPTIONS.map(([days, name]) => <option key={days} value={days}>{name}</option>)}
+      </select>
       <button type="button" disabled={busy} onClick={() => { if (window.confirm(`Delete ${tasksText}? They will be removed from the board.`)) void apply({ isArchived: true }); }}>Delete</button>
       <button type="button" disabled={busy} onClick={onClear}>Clear selection</button>
     </div>

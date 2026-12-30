@@ -10,6 +10,7 @@ import LoadingState from '../components/ui/LoadingState';
 import ErrorState from '../components/ui/ErrorState';
 import TaskDetailsModal from '../components/tasks/TaskDetailsModal';
 import ContactFormModal from '../components/contacts/ContactFormModal';
+import { useTimer } from '../context/timerContextDef';
 import BoardActivity from '../components/tasks/BoardActivity';
 import TaskBoard from '../components/tasks/TaskBoard';
 import KanbanBoard from '../components/kanban/KanbanBoard';
@@ -377,6 +378,15 @@ export const AllTasksPage = () => {
     };
   }, [projectFilter]);
 
+  const { lastStopped } = useTimer();
+  useEffect(() => {
+    if (lastStopped) {
+      setTasks((current) => current.map((item) => (item._id === lastStopped.taskId
+        ? { ...item, totalTimeSpentMinutes: lastStopped.totalTimeSpentMinutes }
+        : item)));
+    }
+  }, [lastStopped]);
+
   // Alerts and emails link straight to a task
   const linkedTaskId = searchParams.get('task');
   const linkedTab = searchParams.get('tab') === 'comments' ? 'comments' : 'overview';
@@ -729,7 +739,10 @@ export const AllTasksPage = () => {
       ) : viewMode === 'timeline' ? (
         <TimelineView
           tasks={tasks}
+          groupMeta={groupMeta}
           onSelectTask={handleOpenDetails}
+          onDateChange={handleBoardTaskUpdate}
+          canEdit={canEditTask}
         />
       ) : viewMode === 'table' ? (
         <div className="workspace-table-container">

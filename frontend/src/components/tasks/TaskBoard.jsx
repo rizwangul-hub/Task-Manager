@@ -25,12 +25,12 @@ import BoardCustomCell from './BoardCustomCell';
 import BoardGroupSummary from './BoardGroupSummary';
 import SubitemRows from './SubitemRows';
 import GroupMenu from './GroupMenu';
-import { DEFAULT_GROUP, LABEL_HEX, PRIORITY_OPTIONS } from '../../utils/taskOptions';
+import { TaskTimer } from '../timer/TimerControls';
+import { DEFAULT_GROUP, GROUP_COLORS, LABEL_HEX, PRIORITY_OPTIONS } from '../../utils/taskOptions';
 import StatusManager from './StatusManager';
 import { statusOf, useStatuses } from '../../utils/statusStore';
 import { formatWhatsAppNumber } from '../../utils/phone';
 
-const GROUP_COLORS = ['blue', 'green', 'purple', 'orange', 'red', 'sky'];
 
 const getId = (value) => (value?._id || value)?.toString();
 const getInitials = (name = '') =>
@@ -549,7 +549,7 @@ const TaskBoard = ({
                               )}
                               {visibleCols.priority && <td className="board-priority-cell"><select className={`board-priority priority-${(task.priority || 'Medium').toLowerCase()}`} aria-label={`Priority of ${task.title}`} value={task.priority || 'Medium'} disabled={!canManage} onChange={(event) => void onUpdateTask(task, { priority: event.target.value })}>{PRIORITY_OPTIONS.map((option) => <option key={option}>{option}</option>)}</select></td>}
                               {visibleCols.dueDate && <td><label className="board-date-cell"><CalendarDays size={14} /><input type="date" aria-label={`Due date for ${task.title}`} value={task.dueDate ? task.dueDate.slice(0, 10) : ''} disabled={!canEditTask(task)} onChange={(event) => void onUpdateTask(task, { dueDate: event.target.value || null })} /></label></td>}
-                              {visibleCols.timeSpent && <td className="board-muted-cell">{((task.totalTimeSpentMinutes || 0) / 60).toFixed(1)}h</td>}
+                              {visibleCols.timeSpent && <td><TaskTimer task={task} disabled={!canEditTask(task)} /></td>}
                               {visibleCols.key && <td className="board-task-key">{task.taskKey}</td>}
                               {customColumns.map((column) => (
                                 <td key={column.key}>

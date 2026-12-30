@@ -144,7 +144,7 @@ export const boardController = {
     if (!Array.isArray(ids) || !ids.length || ids.length > MAX_BULK_TASKS || !ids.every((id) => mongoose.isValidObjectId(id))) {
       throw new AppError(`Select between 1 and ${MAX_BULK_TASKS} tasks.`, 400);
     }
-    const allowed = ['status', 'priority', 'contactId', 'dueDate', 'groupTitle', 'isArchived'];
+    const allowed = ['status', 'priority', 'contactId', 'dueDate', 'groupTitle', 'reminderDays', 'isArchived'];
     const body = Object.fromEntries(Object.entries(changes || {}).filter(([key]) => allowed.includes(key)));
     if (Object.keys(body).length !== 1) throw new AppError('Choose one change to apply.', 400);
 

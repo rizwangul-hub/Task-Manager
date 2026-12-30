@@ -25,6 +25,8 @@ export const TASK_SOURCES = {
   WHATSAPP: 'WhatsApp'
 };
 
+export const REMINDER_DAYS = [-1, 0, 1, 2, 3, 7, 14];
+
 const taskSchema = new mongoose.Schema(
   {
     title: {
@@ -146,6 +148,12 @@ const taskSchema = new mongoose.Schema(
       publicId: { type: String, default: '' },
       url: { type: String, default: '' }
     },
+    // Days before the due date to remind people; 0 is the day itself, -1 means no reminder
+    reminderDays: {
+      type: Number,
+      enum: REMINDER_DAYS,
+      default: 1
+    },
     reminderSent: {
       type: Boolean,
       default: false
@@ -261,6 +269,12 @@ taskSchema.pre('save', function (next) {
     this.deadlineAlertSent = false;
     this.overdueAlertSent = false;
     this.set('overdueAutomations', []);
+    this.set('alertEmailsSentTo', []);
+  } else if (!this.isNew && this.isModified('reminderDays') && this.dueDate &&
+    this.dueDate.getTime() - this.reminderDays * 86_400_000 > Date.now()) {
+    // The new reminder is still to come, also when an earlier one was already sent
+    this.deadlineAlertSent = false;
+    this.reminderSent = false;
     this.set('alertEmailsSentTo', []);
   }
   // Someone new on the task needs the reminders too; people already told are skipped.
