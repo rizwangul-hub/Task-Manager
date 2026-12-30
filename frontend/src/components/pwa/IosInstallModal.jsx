@@ -1,21 +1,21 @@
 import React from 'react';
 import Modal from '../ui/Modal';
 import Button from '../ui/Button';
-import { Share, PlusSquare, Compass, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { Share, PlusSquare, CheckCircle2, AlertTriangle } from 'lucide-react';
 
 export const IosInstallModal = ({ isOpen, onClose, isSafari }) => {
   return (
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      title="Install Task Manager on iPhone"
+      title="Install Task Manager on iPhone or iPad"
       maxWidth="480px"
     >
       <div className="ios-install-guide">
         {/* App Preview Banner */}
         <div className="ios-install-hero">
           <img
-            src="/pwa-192x192.png"
+            src="/app-icon-192.png"
             alt="Task Manager Icon"
             className="ios-hero-icon"
           />

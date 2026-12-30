@@ -109,7 +109,7 @@ export const TopNav = ({ onOpenMobileSidebar, apiStatus, isSidebarHidden, onTogg
           {isSidebarHidden ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
         </button>
 
-        <img src="/pwa-192x192.png" alt="" className="header-logo" />
+        <img src="/app-icon-192.png" alt="" className="header-logo" />
         <div className="breadcrumb-trail">
           <span className="breadcrumb-root">Task Manager</span>
           <span className="breadcrumb-separator">/</span>

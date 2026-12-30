@@ -3,7 +3,7 @@
  * Progressive Web App shell caching & safe network routing
  */
 
-const CACHE_NAME = 'task-manager-shell-v2';
+const CACHE_NAME = 'task-manager-shell-v3';
 
 // Static app shell assets to precache on install
 const PRECACHE_ASSETS = [
@@ -11,12 +11,11 @@ const PRECACHE_ASSETS = [
   '/index.html',
   '/manifest.webmanifest',
   '/manifest.json',
-  '/logo.png',
   '/apple-touch-icon.png',
-  '/pwa-192x192.png',
-  '/pwa-512x512.png',
-  '/favicon-32x32.png',
-  '/favicon-16x16.png'
+  '/app-icon-192.png',
+  '/app-icon-512.png',
+  '/favicon-48.png',
+  '/favicon-32.png'
 ];
 
 self.addEventListener('install', (event) => {

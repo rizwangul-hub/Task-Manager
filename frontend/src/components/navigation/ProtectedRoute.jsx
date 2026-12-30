@@ -1,14 +1,14 @@
 import React from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../../hooks/useAuth';
-import LoadingState from '../ui/LoadingState';
+import AppLoading from '../ui/AppLoading';
 
 export const ProtectedRoute = ({ children, allowedRoles }) => {
   const { isAuthenticated, loading, role } = useAuth();
   const location = useLocation();
 
   if (loading) {
-    return <LoadingState fullPage message="Verifying authentication session..." />;
+    return <AppLoading />;
   }
 
   if (!isAuthenticated) {

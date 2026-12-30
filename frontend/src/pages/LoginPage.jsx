@@ -4,7 +4,7 @@ import { useAuth } from '../hooks/useAuth';
 import { useToast } from '../hooks/useToast';
 import FormField from '../components/ui/FormField';
 import Button from '../components/ui/Button';
-import PwaInstallCard from '../components/pwa/PwaInstallCard';
+import InstallApp from '../components/pwa/InstallApp';
 import { Sparkles, Eye, EyeOff, LogIn, AlertCircle, Server } from 'lucide-react';
 
 export const LoginPage = () => {
@@ -60,7 +60,7 @@ export const LoginPage = () => {
         {/* Brand Header */}
         <div className="login-header">
           <div className="login-logo-mark">
-            <img src="/logo.png" alt="Task Manager Logo" className="login-logo-img" />
+            <img src="/app-icon-192.png" alt="" className="login-logo-img" />
           </div>
           <h1 className="login-brand-title">Task Manager</h1>
           <p className="login-brand-subtitle">by PixxTechnologies</p>
@@ -136,7 +136,7 @@ export const LoginPage = () => {
 
         <p className="login-links"><Link to="/forgot-password">Forgot your password?</Link></p>
 
-        <PwaInstallCard />
+        <InstallApp />
 
         <div className="login-footer">
           <p className="login-security-notice">

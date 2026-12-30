@@ -7,9 +7,9 @@
     <meta name="description" content="Manage tasks, projects, deadlines, and WhatsApp task notifications." />
 
     <!-- Favicons -->
-    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
-    <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
+    <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48.png" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/app-icon-192.png" />
 
     <!-- Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -28,10 +28,20 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="Task Manager" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
-    <script type="module" crossorigin src="/assets/index-DuG3G6d_.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-AFTDtvMq.css">
+
+    <!-- Start screen, also used by AppLoading.jsx. It is here so it shows before any other file has loaded. -->
+    <style>.app-loading{z-index:1000;color:#323338;text-align:center;background:#f5f6f8;flex-direction:column;justify-content:center;align-items:center;padding:24px;font-family:Figtree,system-ui,sans-serif;display:flex;position:fixed;inset:0}.app-loading img{border-radius:22px;animation:1.8s ease-in-out infinite app-loading-icon;box-shadow:0 12px 32px #01154740}.app-loading strong{margin-top:22px;font-size:22px;font-weight:600}.app-loading span{color:#676879;min-height:20px;font-size:14px}.app-loading-bar{background:#dcdfec;border-radius:4px;width:180px;height:4px;margin:18px 0 14px;position:relative;overflow:hidden}.app-loading-bar:after{content:"";background:linear-gradient(90deg,#22c7ff,#05f);border-radius:4px;width:40%;animation:1.3s ease-in-out infinite app-loading-bar;position:absolute;inset:0}@keyframes app-loading-icon{50%{transform:translateY(-6px)}}@keyframes app-loading-bar{0%{transform:translate(-110%)}to{transform:translate(260%)}}@media (prefers-reduced-motion:reduce){.app-loading img{animation:none}.app-loading-bar:after{animation-duration:4s}}</style>
+    <script type="module" crossorigin src="/assets/index-Czc-3_rf.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-DvwAcyFy.css">
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div class="app-loading" role="status">
+        <img src="/app-icon-192.png" alt="" width="96" height="96" />
+        <strong>Task Manager</strong>
+        <div class="app-loading-bar"></div>
+        <span>Loading your work...</span>
+      </div>
+    </div>
   </body>
 </html>

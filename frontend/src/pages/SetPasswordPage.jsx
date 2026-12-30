@@ -9,7 +9,7 @@ const Card = ({ title, children }) => (
   <div className="login-screen-container">
     <div className="login-card">
       <div className="login-header">
-        <div className="login-logo-mark"><img src="/logo.png" alt="" className="login-logo-img" /></div>
+        <div className="login-logo-mark"><img src="/app-icon-192.png" alt="" className="login-logo-img" /></div>
         <h1 className="login-brand-title">{title}</h1>
       </div>
       {children}
