@@ -16,13 +16,17 @@ const commentSchema = new mongoose.Schema(
       type: String,
       required: [true, 'Comment content cannot be empty'],
       trim: true,
-      maxlength: [5000, 'Comment content cannot exceed 5000 characters']
+      maxlength: [50000, 'Comment content cannot exceed 50000 characters']
     },
     parentComment: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Comment',
       default: null
     },
+    // The id this had in the system it was imported from
+    importId: { type: String, default: undefined },
+    // Names of files that were on an imported update
+    importFiles: [{ _id: false, id: String, name: String }],
     likes: [
       {
         type: mongoose.Schema.Types.ObjectId,
@@ -46,6 +50,7 @@ const commentSchema = new mongoose.Schema(
 // Indexes
 commentSchema.index({ task: 1, createdAt: 1 });
 commentSchema.index({ author: 1 });
+commentSchema.index({ importId: 1 }, { unique: true, partialFilterExpression: { importId: { $type: 'string' } } });
 
 commentSchema.methods.toJSON = function () {
   const comment = this.toObject();

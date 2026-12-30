@@ -315,6 +315,8 @@ const TaskBoard = ({
 
   const renderAssignee = (task) => {
     const { assignedContact } = task;
+    // Imported tasks can belong to people who are not a contact yet
+    const logins = (assignedContact ? [] : task.assignees || []).filter((person) => person?.name);
     const popoverId = popoverOf(task);
     return (
       <td className="board-cell-popover">
@@ -339,7 +341,9 @@ const TaskBoard = ({
         >
           {assignedContact
             ? <span className="board-avatar" title={assignedContact.fullName}>{getInitials(assignedContact.fullName)}</span>
-            : <span className="board-avatar board-avatar-empty"><Plus size={14} /></span>}
+            : logins.length
+              ? <span className="board-people">{logins.slice(0, 3).map((person) => <span className="board-avatar" key={person._id} title={person.name}>{getInitials(person.name)}</span>)}</span>
+              : <span className="board-avatar board-avatar-empty"><Plus size={14} /></span>}
         </button>
         {popoverId === 'assignees' && openPopover?.rect && createPortal(
           <div

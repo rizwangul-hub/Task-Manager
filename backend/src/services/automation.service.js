@@ -250,6 +250,7 @@ export const runOverdueAutomations = async (now = new Date()) => {
       status: { $ne: TASK_STATUSES.DONE },
       dueDate: { $lte: new Date(now.getTime() - DAY_MS), $gte: new Date(rule.activeSince.getTime() - DAY_MS) },
       overdueAutomations: { $ne: rule._id },
+      quietOverdue: { $ne: true },
       ...(rule.project ? { project: rule.project } : {})
     }).select('_id').limit(200);
     for (const { _id } of tasks) {

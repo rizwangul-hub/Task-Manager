@@ -11,6 +11,7 @@ import whatsappWebhookRoutes from './whatsappWebhook.routes.js';
 import contactRoutes from './contact.routes.js';
 import boardRoutes from './board.routes.js';
 import whatsappRoutes from './whatsapp.routes.js';
+import importRoutes from './import.routes.js';
 
 const router = Router();
 
@@ -26,6 +27,7 @@ router.use('/contacts', contactRoutes);
 router.use('/projects', projectRoutes);
 router.use('/tasks', taskRoutes);
 router.use('/board', boardRoutes);
+router.use('/import', importRoutes);
 router.use('/notifications', notificationRoutes);
 router.use('/dashboard', dashboardRoutes);
 router.use('/reports', reportRoutes);

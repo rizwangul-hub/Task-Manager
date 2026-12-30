@@ -8,7 +8,7 @@ export const STANDARD_COLUMNS = [
   { key: 'files', label: 'Files', width: 150 },
   { key: 'key', label: 'Task ID', width: 110 }
 ];
-const CUSTOM_WIDTHS = { Checkbox: 100, People: 150, Link: 180, Rating: 140, Text: 160 };
+const CUSTOM_WIDTHS = { Date: 160, Checkbox: 100, People: 150, Link: 180, Rating: 140, Text: 160 };
 
 /** Shared columns show until someone hides them; the standard ones follow their switch. */
 export const isColumnShown = (key, visibleCols) => (key.startsWith('custom_') ? visibleCols[key] !== false : Boolean(visibleCols[key]));

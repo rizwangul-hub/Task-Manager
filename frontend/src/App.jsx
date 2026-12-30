@@ -21,6 +21,7 @@ import ContactsPage from './pages/ContactsPage';
 import AutomationsPage from './pages/AutomationsPage';
 import WorkloadPage from './pages/WorkloadPage';
 import WhatsAppInboxPage from './pages/WhatsAppInboxPage';
+import ImportPage from './pages/ImportPage';
 import MySettingsPage from './pages/MySettingsPage';
 import { ForgotPasswordPage, SetPasswordPage } from './pages/SetPasswordPage';
 import { useAuth } from './hooks/useAuth';
@@ -60,6 +61,7 @@ function App() {
                 <Route path="all-tasks" element={<AllTasksPage />} />
                 <Route path="whatsapp-inbox" element={managersOnly(<WhatsAppInboxPage />)} />
                 <Route path="projects" element={<ProjectsPage />} />
+                <Route path="import" element={managersOnly(<ImportPage />, ['Admin'])} />
                 <Route path="automations" element={managersOnly(<AutomationsPage />)} />
                 <Route path="workload" element={managersOnly(<WorkloadPage />)} />
                 <Route path="contacts" element={managersOnly(<ContactsPage />, ['Admin'])} />

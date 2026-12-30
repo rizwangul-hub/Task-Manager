@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { Link } from 'react-router-dom';
 import PageContainer from '../components/layout/PageContainer';
 import Button from '../components/ui/Button';
 import FormField from '../components/ui/FormField';
@@ -21,11 +22,12 @@ import {
   Edit2,
   Archive,
   RotateCcw,
+  Upload,
   Users
 } from 'lucide-react';
 
 export const ProjectsPage = () => {
-  const { canManageBoard } = useAuth();
+  const { canManageBoard, isAdmin } = useAuth();
   const canManage = canManageBoard();
   const { toast } = useToast();
 
@@ -58,6 +60,7 @@ export const ProjectsPage = () => {
     setError(null);
     try {
       const res = await projectService.getProjects({
+        limit: 100,
         search: search.trim() || undefined,
         status: statusFilter || undefined,
         archived: showArchived ? 'true' : 'false'
@@ -171,9 +174,12 @@ export const ProjectsPage = () => {
   };
 
   const pageActions = canManage && (
-    <Button variant="primary" size="md" icon={Plus} onClick={handleOpenCreate}>
-      New Project
-    </Button>
+    <>
+      {isAdmin && <Link to="/import" className="btn btn-secondary btn-md"><Upload size={16} /> Import</Link>}
+      <Button variant="primary" size="md" icon={Plus} onClick={handleOpenCreate}>
+        New Project
+      </Button>
+    </>
   );
 
   return (

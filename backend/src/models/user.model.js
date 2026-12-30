@@ -70,6 +70,8 @@ const userSchema = new mongoose.Schema(
         message: 'WhatsApp number must contain between 10 and 15 digits.'
       }
     },
+    // Made by an import to keep someone's name on their work; switched off until they get a login
+    isImported: { type: Boolean, default: false },
     role: {
       type: String,
       enum: {

@@ -192,6 +192,10 @@ const taskSchema = new mongoose.Schema(
         value: { type: mongoose.Schema.Types.Mixed, default: null }
       }
     ],
+    // The id this had in the system it was imported from
+    importId: { type: String, default: undefined },
+    // An imported due date that was already past: no overdue alerts until someone changes the date
+    quietOverdue: { type: Boolean, default: false },
     // Place on the board, set by dragging; see taskOrder.service.js
     position: {
       type: Number,
@@ -248,6 +252,7 @@ const taskSchema = new mongoose.Schema(
 );
 
 // Indexes
+taskSchema.index({ importId: 1 }, { unique: true, partialFilterExpression: { importId: { $type: 'string' } } });
 taskSchema.index({ project: 1 });
 taskSchema.index({ assignees: 1 });
 taskSchema.index({ status: 1 });
@@ -276,6 +281,7 @@ taskSchema.pre('save', function (next) {
   if (!this.isNew && this.isModified('dueDate')) {
     this.deadlineAlertSent = false;
     this.overdueAlertSent = false;
+    this.quietOverdue = false;
     this.set('overdueAutomations', []);
     this.set('alertEmailsSentTo', []);
   } else if (!this.isNew && this.isModified('reminderDays') && this.dueDate &&

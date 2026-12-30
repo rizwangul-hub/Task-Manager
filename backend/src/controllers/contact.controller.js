@@ -65,13 +65,18 @@ export const contactController = {
       if (!contact.user && !contact.email) return next(new AppError('Add an email address to this contact first.', 400));
 
       let user = contact.user ? await User.findById(contact.user) : await User.findOne({ email: contact.email });
-      const isNew = !user;
+      // An imported name becomes a real login the first time it is given one
+      const isNew = !user || (user.isImported && !contact.user);
       if (user && !contact.user && await Contact.exists({ user: user._id, _id: { $ne: contact._id } })) {
         return next(new AppError('This email address is the login of another contact.', 409));
       }
       user ??= await User.create({
         name: contact.fullName, email: contact.email, passwordHash: await unusablePassword(), role, invitedAt: new Date()
       });
+      if (user.isImported) {
+        Object.assign(user, { isImported: false, isActive: true, role, invitedAt: new Date() });
+        await user.save();
+      }
       const wasLinked = Boolean(contact.user);
       if (!wasLinked) {
         contact.user = user._id;

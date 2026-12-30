@@ -68,6 +68,8 @@ const projectSchema = new mongoose.Schema(
         level: { type: String, enum: Object.values(BOARD_LEVELS), required: true }
       }
     ],
+    // The id this had in the system it was imported from
+    importId: { type: String, default: undefined },
     createdBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
@@ -84,6 +86,7 @@ const projectSchema = new mongoose.Schema(
 );
 
 // Indexes for query optimization
+projectSchema.index({ importId: 1 }, { unique: true, partialFilterExpression: { importId: { $type: 'string' } } });
 projectSchema.index({ status: 1 });
 projectSchema.index({ manager: 1 });
 projectSchema.index({ members: 1 });

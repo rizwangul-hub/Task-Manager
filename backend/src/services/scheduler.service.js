@@ -82,7 +82,8 @@ export async function checkDeadlinesAndOverdue() {
       'overdueAlertSent',
       {
         dueDate: { $lt: startOfDay(now) },
-        overdueAlertSent: { $ne: true }
+        overdueAlertSent: { $ne: true },
+        quietOverdue: { $ne: true }
       },
       true
     ]
@@ -93,7 +94,7 @@ export async function checkDeadlinesAndOverdue() {
       status: { $nin: [TASK_STATUSES.DONE, 'Completed'] }
     })
       .select('+alertEmailsSentTo')
-      .populate('assignees', 'name email')
+      .populate('assignees', 'name email isActive')
       .populate('assignedContact', 'fullName email isActive')
       .populate('creator', 'name email')
       .populate('project', 'name')
@@ -111,7 +112,7 @@ export async function checkDeadlinesAndOverdue() {
       const contactEmail = contact?.email?.trim().toLowerCase();
       const recipients = [...new Set([
         contactEmail,
-        ...(task.assignees || []).map((assignee) => assignee.email),
+        ...(task.assignees || []).filter((assignee) => assignee.isActive !== false).map((assignee) => assignee.email),
         task.creator?.email,
         adminEmail,
         env.EMAIL?.emailUser
@@ -192,7 +193,8 @@ export const schedulerService = {
       const overdueTasks = await Task.find({
         isArchived: false,
         status: { $ne: TASK_STATUSES.DONE },
-        dueDate: { $ne: null, $lt: startOfDay(now) }
+        dueDate: { $ne: null, $lt: startOfDay(now) },
+        quietOverdue: { $ne: true }
       })
         .populate('assignedContact', 'email')
         .sort({ dueDate: -1 })

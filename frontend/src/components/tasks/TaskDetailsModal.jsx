@@ -1092,6 +1092,9 @@ export const TaskDetailsModal = ({
                           </div>
 
                           <p className="comment-body">{withMentions(comment.content)}</p>
+                          {comment.importFiles?.length > 0 && !comment.content.startsWith('Files: ') && (
+                            <p className="item-import-files">Files: {comment.importFiles.map((file) => file.name).join(', ')}</p>
+                          )}
 
                           <div className="item-update-actions">
                             <button
