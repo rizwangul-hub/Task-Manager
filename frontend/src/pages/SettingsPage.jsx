@@ -7,6 +7,7 @@ import StatusBadge from '../components/ui/StatusBadge';
 import AlertPreferences from '../components/settings/AlertPreferences';
 import Logins from '../components/settings/Logins';
 import MorePages from '../components/settings/MorePages';
+import { WHATSAPP_TASKS } from '../utils/features';
 import { whatsappService } from '../services/whatsappService';
 import { userService } from '../services/userService';
 import { useAuth } from '../hooks/useAuth';
@@ -35,8 +36,10 @@ import {
 
 const SETTINGS_TABS = [
   { id: 'whatsapp', label: 'WhatsApp & QR Pairing', icon: Phone },
-  { id: 'groups', label: 'Monitored Groups', icon: Users },
-  { id: 'ai', label: 'Gemini AI Intelligence', icon: Sparkles },
+  ...(WHATSAPP_TASKS ? [
+    { id: 'groups', label: 'Monitored Groups', icon: Users },
+    { id: 'ai', label: 'Gemini AI Intelligence', icon: Sparkles }
+  ] : []),
   { id: 'notifications', label: 'My alerts', icon: Bell },
   { id: 'logins', label: 'Logins', icon: KeyRound, adminOnly: true },
   { id: 'general', label: 'Workspace & Infrastructure', icon: Settings }
@@ -104,7 +107,7 @@ export const SettingsPage = () => {
   }, []);
 
   useEffect(() => {
-    fetchGroups();
+    if (WHATSAPP_TASKS) fetchGroups();
   }, [fetchGroups]);
 
   const handleToggleGroupMonitoring = async (group) => {
@@ -409,7 +412,7 @@ export const SettingsPage = () => {
             <div className="card-header">
               <div className="card-header-title">
                 <Phone size={18} className="card-title-icon" />
-                <h3>WhatsApp Assignment Sender</h3>
+                <h3>WhatsApp Sender</h3>
               </div>
               <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
                 <Button

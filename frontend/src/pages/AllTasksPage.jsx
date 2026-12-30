@@ -46,7 +46,10 @@ import {
   ArrowUpDown,
   Layers,
   Trash2,
-  Users
+  Users,
+  CheckSquare,
+  MoreHorizontal,
+  SlidersHorizontal
 } from 'lucide-react';
 
 const DEFAULT_COLUMNS = {
@@ -129,6 +132,10 @@ export const AllTasksPage = () => {
   const [detailsTaskId, setDetailsTaskId] = useState(null);
   const [detailsInitialTab, setDetailsInitialTab] = useState('comments');
   const [isAccessOpen, setIsAccessOpen] = useState(false);
+  // Phones show the board first; its tools open with two buttons
+  const [phoneTools, setPhoneTools] = useState('');
+  const [isSelecting, setIsSelecting] = useState(false);
+  const togglePhoneTools = (tools) => setPhoneTools((current) => (current === tools ? '' : tools));
   const [isDetailsOpen, setIsDetailsOpen] = useState(false);
 
   // Form Fields
@@ -749,9 +756,19 @@ export const AllTasksPage = () => {
   return (
     <PageContainer
       title={boardName}
-      className="board-page"
+      className={`board-page ${phoneTools ? `shows-${phoneTools}` : ''} ${isSelecting ? 'is-selecting' : ''}`}
       actions={
+        <>
+        <div className="phone-tools mobile-only">
+          <button type="button" className={hasActiveFilters ? 'is-on' : ''} aria-label="Search and filter" aria-expanded={phoneTools === 'filters'} onClick={() => togglePhoneTools('filters')}><SlidersHorizontal size={20} /></button>
+          <button type="button" aria-label="More board options" aria-expanded={phoneTools === 'more'} onClick={() => togglePhoneTools('more')}><MoreHorizontal size={20} /></button>
+        </div>
         <div className="workspace-top-bar">
+          {canManage && viewMode === 'table' && (
+            <Button variant="secondary" size="sm" className="phone-select" aria-pressed={isSelecting} onClick={() => setIsSelecting(!isSelecting)}>
+              <CheckSquare size={15} /> {isSelecting ? 'Stop selecting' : 'Select or move'}
+            </Button>
+          )}
           {canManage && board && (
             <Button variant="secondary" size="sm" onClick={() => setIsAccessOpen(true)}>
               <Users size={15} /> People
@@ -775,6 +792,7 @@ export const AllTasksPage = () => {
           </Button>
 
         </div>
+        </>
       }
     >
       <div className="board-tabs" role="group" aria-label="Board view">
@@ -811,8 +829,8 @@ export const AllTasksPage = () => {
 
       <div className="workspace-toolbar">
         {canManage && (
-          <Button variant="primary" size="sm" onClick={handleOpenCreate}>
-            <Plus size={16} /> New item
+          <Button variant="primary" size="sm" className="board-new-item" onClick={handleOpenCreate}>
+            <Plus size={16} /> <span className="new-item-word">New item</span>
           </Button>
         )}
         <div className="toolbar-search-wrap">
@@ -1218,7 +1236,7 @@ export const AllTasksPage = () => {
       {canManage && <Modal
         isOpen={isCreateModalOpen}
         onClose={() => setIsCreateModalOpen(false)}
-        title="Create New Deliverable"
+        title="New item"
       >
         <form onSubmit={handleCreateSubmit} className="form-stack">
           {formError && <div className="form-error-banner">{formError}</div>}

@@ -6,6 +6,7 @@ import { User, USER_ROLES } from '../models/user.model.js';
 import { isAlertAllowed } from './alertPreferences.js';
 import { emailService } from './email.service.js';
 import { notificationService, taskUrl } from './notification.service.js';
+import { whatsappReminderService } from './whatsappReminder.service.js';
 import { formatDay, startOfDay } from '../utils/day.js';
 import { env } from '../config/env.js';
 import { logger } from '../utils/logger.js';
@@ -59,9 +60,11 @@ export const runDateAlerts = async (now = new Date()) => {
   if (!columns.length) return { alerts: 0, emails: 0 };
 
   const today = startOfDay(now);
-  const users = await User.find({ isActive: true }).select('name email role notificationPreferences').lean();
+  const users = await User.find({ isActive: true }).select('name email role whatsappNumber notificationPreferences').lean();
   const admins = users.filter(({ role }) => role === USER_ROLES.ADMIN);
+  const wantsEmail = (user) => isAlertAllowed(user, NOTIFICATION_TYPES.DEADLINE_NEAR, 'email');
   const inbox = new Map();
+  const reminders = [];
   let alerts = 0;
 
   for (const column of columns) {
@@ -72,7 +75,7 @@ export const runDateAlerts = async (now = new Date()) => {
     })
       .select('title taskKey project assignees assignedContact creator customFields')
       .populate('project', 'name')
-      .populate('assignedContact', 'fullName email isActive user')
+      .populate('assignedContact', 'fullName email isActive user whatsappNumber')
       .lean();
 
     for (const task of tasks) {
@@ -80,7 +83,16 @@ export const runDateAlerts = async (now = new Date()) => {
       const daysLeft = Math.round((new Date(value) - today) / DAY);
       const stage = alertStage(column.alertDays, daysLeft);
       if (stage === null) continue;
-      for (const person of peopleOf(task, users, admins)) {
+      const people = peopleOf(task, users, admins);
+      const contact = task.assignedContact;
+      const contactLogin = contact && people.find(({ user }) => user && lower(user.email) === lower(contact.email));
+      reminders.push({
+        key: `date-${task._id}-${column.key}-${value}-${stage}`,
+        text: `${column.label} ${daysLeftText(daysLeft)} (${formatDay(value)}): ${task.title}${task.project?.name ? ` (${task.project.name})` : ''}`,
+        users: people.flatMap(({ user }) => (user && wantsEmail(user) ? [user] : [])),
+        contact: contactLogin && !wantsEmail(contactLogin.user) ? null : contact
+      });
+      for (const person of people) {
         const key = `date-${task._id}-${column.key}-${value}-${stage}-${person.email}`;
         if (!await claim(key, now)) continue;
         alerts += 1;
@@ -105,10 +117,12 @@ export const runDateAlerts = async (now = new Date()) => {
     }
   }
 
+  await whatsappReminderService.collect(reminders);
+
   let emails = 0;
   for (const { person, rows } of inbox.values()) {
     const keys = { key: { $in: rows.map(({ key }) => key) } };
-    if (person.user && !isAlertAllowed(person.user, NOTIFICATION_TYPES.DEADLINE_NEAR, 'email')) {
+    if (person.user && !wantsEmail(person.user)) {
       await DateAlert.updateMany(keys, { $set: { sentAt: now } });
       continue;
     }

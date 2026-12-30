@@ -14,7 +14,7 @@ import { useToast } from '../hooks/useToast';
 import StatusOptions from '../components/ui/StatusOptions';
 import { statusOf, useStatuses } from '../utils/statusStore';
 import { isTaskOverdue, formatDate } from '../utils/date';
-import { groupByTime } from '../utils/timeGroups';
+import { TIME_GROUPS, groupByTime } from '../utils/timeGroups';
 import {
   CheckSquare,
   AlertTriangle,
@@ -131,7 +131,8 @@ export const MyWorkPage = () => {
     return true; // 'all'
   });
 
-  const timeGroups = groupByTime(filteredTasks);
+  const allGroups = groupByTime(tasks);
+  const timeGroups = tabFilter.startsWith('time:') ? allGroups.filter(({ key }) => `time:${key}` === tabFilter) : groupByTime(filteredTasks);
   const isClosed = (key) => Boolean(closedGroups[key]) && tabFilter === 'all';
   const overdueCount = tasks.filter((t) => isTaskOverdue(t.dueDate) && t.status !== 'Done').length;
 
@@ -178,9 +179,21 @@ export const MyWorkPage = () => {
         </div>
       }
     >
+      {/* Phones: how much there is, by time. A tap shows only that part */}
+      {viewMode === 'table' && !loading && !error && tasks.length > 0 && (
+        <div className="mywork-tiles mobile-only" role="group" aria-label="Tasks by time">
+          {TIME_GROUPS.filter(([key]) => key !== 'none' || allGroups.some((group) => group.key === key)).map(([key, label]) => (
+            <button type="button" key={key} aria-pressed={tabFilter === `time:${key}`} onClick={() => setTabFilter((current) => (current === `time:${key}` ? 'all' : `time:${key}`))}>
+              <b>{allGroups.find((group) => group.key === key)?.tasks.length || 0}</b>
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+
       {/* Tabs Filter Bar (Only for Table View) */}
       {viewMode === 'table' && (
-        <div className="mywork-tabs-bar">
+        <div className="mywork-tabs-bar desktop-only">
           <button
             type="button"
             className={`tab-btn ${tabFilter === 'all' ? 'active' : ''}`}
@@ -241,11 +254,11 @@ export const MyWorkPage = () => {
       ) : (
         /* Table View */
         <div className="mywork-tasks-list">
-          {filteredTasks.length === 0 ? (
+          {timeGroups.length === 0 ? (
             <EmptyState
               icon={CheckSquare}
               title="No tasks in this view"
-              description={`You have no tasks matching the '${tabFilter.replace('_', ' ')}' filter.`}
+              description="You have no tasks in this part."
             />
           ) : (
             timeGroups.map(({ key, label, tasks: groupTasks }) => (

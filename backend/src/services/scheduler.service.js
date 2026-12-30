@@ -10,6 +10,7 @@ import { taskAssignmentEmailService } from './taskAssignmentEmail.service.js';
 import { runOverdueAutomations } from './automation.service.js';
 import { runRepeatSchedules } from './repeat.service.js';
 import { runDateAlerts } from './dateAlert.service.js';
+import { whatsappReminderService } from './whatsappReminder.service.js';
 import { formatDay, startOfDay } from '../utils/day.js';
 import { isAlertAllowed } from './alertPreferences.js';
 import { notificationService, taskUrl } from './notification.service.js';
@@ -95,9 +96,9 @@ export async function checkDeadlinesAndOverdue() {
       status: { $nin: [TASK_STATUSES.DONE, 'Completed'] }
     })
       .select('+alertEmailsSentTo')
-      .populate('assignees', 'name email isActive')
-      .populate('assignedContact', 'fullName email isActive')
-      .populate('creator', 'name email')
+      .populate('assignees', 'name email isActive whatsappNumber')
+      .populate('assignedContact', 'fullName email isActive whatsappNumber')
+      .populate('creator', 'name email isActive whatsappNumber')
       .populate('project', 'name')
       .limit(500);
 
@@ -107,6 +108,15 @@ export async function checkDeadlinesAndOverdue() {
         .filter((user) => !isAlertAllowed(user, NOTIFICATION_TYPES.TASK_OVERDUE, 'email'))
         .map(({ email }) => lower(email)));
     }
+
+    // The same people also get it on WhatsApp, unless they switched these emails off
+    const isMuted = (person) => person?.isActive === false || mutedEmails.has(lower(person?.email));
+    await whatsappReminderService.collect(tasks.map((task) => ({
+      key: `${alertType}-${task._id}-${new Date(task.dueDate).toISOString().slice(0, 10)}-${isOverdue ? '' : task.reminderDays ?? 1}`,
+      text: `${isOverdue ? 'Overdue since' : 'Due'} ${formatDay(task.dueDate)}: ${task.title}${task.project?.name ? ` (${task.project.name})` : ''}`,
+      users: [...(task.assignees || []), task.creator].filter((user) => user?._id && !isMuted(user)),
+      contact: isMuted(task.assignedContact) ? null : task.assignedContact
+    })));
 
     for (const task of tasks) {
       const contact = task.assignedContact?.isActive ? task.assignedContact : null;
@@ -350,7 +360,7 @@ export const schedulerService = {
     logger.info(`[SCHEDULER] Starting background scheduler with schedule: "${cronExpr}"`);
 
     // Run an initial pass right away on startup so pending deadlines are handled immediately
-    void schedulerService.runDueRemindersCheck().catch((err) => {
+    const firstCheck = schedulerService.runDueRemindersCheck().catch((err) => {
       logger.error('[SCHEDULER] Initial due reminders check failed:', err);
     });
 
@@ -360,7 +370,7 @@ export const schedulerService = {
 
     const sendDateAlerts = () => runDateAlerts()
       .catch((error) => logger.error('[DATE_ALERT] Date alerts check failed:', error));
-    void sendDateAlerts();
+    void Promise.all([firstCheck, sendDateAlerts()]).then(() => whatsappReminderService.deliver());
 
     cronTask = cron.schedule(
       cronExpr,
@@ -370,6 +380,7 @@ export const schedulerService = {
         await runOverdueAutomations().catch((error) => logger.error('[AUTOMATION] Overdue check failed:', error));
         await createRepeatingTasks();
         await sendDateAlerts();
+        await whatsappReminderService.deliver();
       },
       {
         timezone: env.SCHEDULER.timezone || 'UTC'

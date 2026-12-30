@@ -293,9 +293,13 @@ export const createWhatsAppService = ({
   maxReconnectAttempts = MAX_RECONNECT_ATTEMPTS,
   fileSystem = { mkdir, readdir, rename, stat },
   inboundDependencies = {},
+  // Injected sockets (tests) always read messages.
+  readsMessages = socketFactory !== makeWASocket || env.WHATSAPP.tasksFromMessages,
   onReady = async () => {
     const { taskAssignmentNotificationService } = await import('./taskAssignmentNotification.service.js');
     await taskAssignmentNotificationService.processPending();
+    const { whatsappReminderService } = await import('./whatsappReminder.service.js');
+    await whatsappReminderService.deliver();
   }
 } = {}) => {
   let instanceSock = null;
@@ -1576,6 +1580,8 @@ export const createWhatsAppService = ({
         });
 
         newSock.ev.on('messages.upsert', (upsertData) => {
+          // Tasks from messages are off: nothing incoming is read, logged or saved
+          if (!readsMessages) return;
           const type = upsertData?.type;
           const messages = upsertData?.messages;
           const msgList = Array.isArray(messages) ? messages : [];
@@ -1710,7 +1716,7 @@ export const createWhatsAppService = ({
                 lastError = redactError(error);
                 serviceLogger.error(`[WA_OUTBOX] Could not resume pending notifications: ${lastError}`);
               });
-              void syncMonitoredGroupSessions().catch(() => {});
+              if (readsMessages) void syncMonitoredGroupSessions().catch(() => {});
             }
           }
 

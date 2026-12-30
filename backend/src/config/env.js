@@ -142,6 +142,8 @@ export const env = {
     timezone: process.env.SCHEDULER_TIMEZONE || 'UTC'
   },
   WHATSAPP: {
+    // Off: WhatsApp only sends. Set WHATSAPP_TASKS=on to make tasks from incoming messages again.
+    tasksFromMessages: process.env.WHATSAPP_TASKS === 'on',
     authInfoPath: process.env.AUTH_INFO_PATH || './auth_info_baileys',
     maxMediaBytes: parseInt(process.env.WHATSAPP_MAX_MEDIA_BYTES, 10) || 10 * 1024 * 1024
   },

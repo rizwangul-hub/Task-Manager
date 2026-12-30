@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Outlet } from 'react-router-dom';
 import Sidebar from '../components/navigation/Sidebar';
 import TopNav from '../components/navigation/TopNav';
+import MobileTabBar from '../components/navigation/MobileTabBar';
 import { ToastContainer } from '../components/ui/Toast';
 import { healthService } from '../services/healthService';
 import { loadStatuses } from '../utils/statusStore';
@@ -94,6 +95,7 @@ export const MainLayout = () => {
         </main>
       </div>
 
+      <MobileTabBar isMenuOpen={isMobileSidebarOpen} onOpenMenu={() => setIsMobileSidebarOpen(true)} />
       <ToastContainer />
     </div>
   );

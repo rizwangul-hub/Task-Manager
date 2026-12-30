@@ -498,6 +498,7 @@ const TaskBoard = ({
             {columnsOpen && (
               <div className="board-columns-popover">
                 <strong>Add or hide columns</strong>
+                <button type="button" className="sheet-done mobile-only" onClick={() => setColumnsOpen(false)}>Done</button>
                 {addableColumns.map(([key, label, Icon]) => (
                   <label key={key}>
                     <input type="checkbox" checked={Boolean(visibleCols[key])} onChange={() => onToggleColumn(key)} />
@@ -647,7 +648,7 @@ const TaskBoard = ({
                                   {!task.parentTask && (
                                     <button
                                       type="button"
-                                      className="board-subitem-toggle"
+                                      className={`board-subitem-toggle ${task.subitems?.total > 0 ? 'has-subitems' : ''}`}
                                       aria-expanded={expandedTaskIds.includes(task._id)}
                                       aria-label={`Subitems of ${task.title}`}
                                       title="Subitems"
@@ -677,11 +678,12 @@ const TaskBoard = ({
                                       type="button"
                                       className="board-task-title"
                                       onClick={() => {
-                                        if (canEditBoardTask(task)) {
+                                        // On a phone a tap opens the task, like the rest of the row's buttons
+                                        if (canEditBoardTask(task) && !window.matchMedia('(max-width: 768px)').matches) {
                                           setEditingTaskId(task._id);
                                           setEditingTitle(task.title);
                                         } else {
-                                          onOpenDetails(task);
+                                          onOpenDetails(task, 'overview');
                                         }
                                       }}
                                       title={canEditBoardTask(task) ? 'Click to edit task title' : 'Open task details'}

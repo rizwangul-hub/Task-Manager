@@ -109,7 +109,7 @@ export const ContactsPage = () => {
       )}
       {!loading && !error && contacts.length > 0 && (
         <div className="data-table-container">
-          <table className="data-table" aria-label="Contact directory">
+          <table className="data-table is-cards" aria-label="Contact directory">
             <thead>
               <tr><th>Name</th><th>WhatsApp</th><th>Email</th><th>Role</th><th>Status</th><th>Login</th><th>Updated</th><th>Actions</th></tr>
             </thead>
@@ -117,12 +117,12 @@ export const ContactsPage = () => {
               {contacts.map((contact) => (
                 <tr key={contact._id}>
                   <td><strong>{contact.fullName}</strong>{contact.isBoss && <> <StatusBadge status="active" label="Boss" size="sm" dot={false} /></>}</td>
-                  <td>{formatWhatsAppNumber(contact.whatsappNumber)}</td>
-                  <td>{contact.email || '—'}</td>
-                  <td>{contact.jobTitle || '—'}</td>
-                  <td><StatusBadge status={contact.isActive ? 'active' : 'offline'} label={contact.isActive ? 'Active' : 'Inactive'} /></td>
-                  <td>{!contact.user ? '—' : !contact.user.isActive ? 'Off' : `${contact.user.role}${contact.user.lastLogin ? '' : ' (invited)'}`}</td>
-                  <td>{contact.updatedAt ? new Date(contact.updatedAt).toLocaleDateString() : '—'}</td>
+                  <td data-label="WhatsApp">{formatWhatsAppNumber(contact.whatsappNumber)}</td>
+                  <td data-label="Email">{contact.email || '—'}</td>
+                  <td data-label="Role">{contact.jobTitle || '—'}</td>
+                  <td data-label="Status"><StatusBadge status={contact.isActive ? 'active' : 'offline'} label={contact.isActive ? 'Active' : 'Inactive'} /></td>
+                  <td data-label="Login">{!contact.user ? '—' : !contact.user.isActive ? 'Off' : `${contact.user.role}${contact.user.lastLogin ? '' : ' (invited)'}`}</td>
+                  <td data-label="Updated">{contact.updatedAt ? new Date(contact.updatedAt).toLocaleDateString() : '—'}</td>
                   <td>
                     <div className="table-actions-btns">
                       <Button variant="secondary" size="sm" icon={Pencil} onClick={() => { setEditingContact(contact); setShowForm(true); }}>Edit</Button>

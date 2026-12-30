@@ -6,6 +6,7 @@ import EmptyState from '../ui/EmptyState';
 import ErrorState from '../ui/ErrorState';
 import StatusBadge from '../ui/StatusBadge';
 import StatusOptions from '../ui/StatusOptions';
+import ItemColumns from './ItemColumns';
 import RepeatSettings from './RepeatSettings';
 import StoredFiles from './StoredFiles';
 import { statusOf, useStatuses } from '../../utils/statusStore';
@@ -713,11 +714,11 @@ export const TaskDetailsModal = ({
 
             <button
               type="button"
-              className={`modal-tab-btn ${activeTab === 'overview' ? 'active' : ''}`}
+              className={`modal-tab-btn is-columns ${activeTab === 'overview' ? 'active' : ''}`}
               onClick={() => setActiveTab('overview')}
             >
               <Info size={15} />
-              <span>Details</span>
+              <span>Columns</span>
             </button>
 
             <button
@@ -733,6 +734,14 @@ export const TaskDetailsModal = ({
           {/* Tab 1: Overview */}
           {activeTab === 'overview' && (
             <div className="tab-pane overview-pane">
+              <ItemColumns
+                task={task}
+                onStatusChange={handleStatusChange}
+                onSaved={(changes) => {
+                  setTask((current) => (current ? { ...current, ...changes } : current));
+                  onTaskUpdated?.();
+                }}
+              />
               <div className="overview-section">
                 <h4 className="section-label">Description & Acceptance Criteria</h4>
                 <div className="task-desc-box">
@@ -917,12 +926,11 @@ export const TaskDetailsModal = ({
                       <span className="date-label">Start Date:</span>
                       <span>{formatDate(task.startDate)}</span>
                     </div>
-                    <div className="date-row">
-                      <span className="date-label">Due Date:</span>
-                      <span className={overdue ? 'text-danger font-semibold' : ''}>
-                        {formatDate(task.dueDate)} {overdue && '(Overdue)'}
-                      </span>
-                    </div>
+                    {overdue && (
+                      <div className="date-row">
+                        <span className="text-danger font-semibold">This task is overdue</span>
+                      </div>
+                    )}
                     <div className="date-row">
                       <label className="date-label" htmlFor="task-reminder">Reminder:</label>
                       <select id="task-reminder" className="filter-select" value={task.reminderDays ?? 1} disabled={!canManage} onChange={(event) => handleReminderChange(Number(event.target.value))}>

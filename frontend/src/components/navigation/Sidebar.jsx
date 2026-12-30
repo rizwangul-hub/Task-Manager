@@ -2,6 +2,7 @@ import React from 'react';
 import { NavLink } from 'react-router-dom';
 import { useAuth } from '../../hooks/useAuth';
 import BoardList from './BoardList';
+import { WHATSAPP_TASKS } from '../../utils/features';
 import {
   LayoutDashboard,
   CheckSquare,
@@ -27,7 +28,7 @@ export const Sidebar = ({
   const navItems = [
     ...forManagers({ label: 'Dashboard', path: '/', icon: LayoutDashboard }),
     { label: 'My Work', path: '/my-work', icon: CheckSquare },
-    ...forManagers({ label: 'WhatsApp Inbox', path: '/whatsapp-inbox', icon: Inbox }),
+    ...(WHATSAPP_TASKS ? forManagers({ label: 'WhatsApp Inbox', path: '/whatsapp-inbox', icon: Inbox }) : []),
     ...(isAdmin ? [{ label: 'Contacts', path: '/contacts', icon: ContactRound }] : []),
     { label: 'Calendar', path: '/calendar', icon: Calendar },
     { label: 'Settings', path: '/settings', icon: Settings },

@@ -14,6 +14,7 @@ import { LABEL_HEX } from '../utils/taskOptions';
 import { projectService } from '../services/projectService';
 import { contactService } from '../services/contactService';
 import { whatsappService } from '../services/whatsappService';
+import { WHATSAPP_TASKS } from '../utils/features';
 import { socketService } from '../services/socket';
 import { useAuth } from '../hooks/useAuth';
 import { useToast } from '../hooks/useToast';
@@ -196,6 +197,7 @@ export const DashboardPage = () => {
   }, []);
 
   useEffect(() => {
+    if (!WHATSAPP_TASKS) return;
     fetchGroups();
     fetchPendingDrafts();
   }, [fetchGroups, fetchPendingDrafts]);
@@ -571,14 +573,16 @@ export const DashboardPage = () => {
             <span>Reports & Analytics</span>
             <ArrowRight size={16} />
           </button>
-          <button
-            type="button"
-            className="quick-access-item"
-            onClick={() => navigate('/whatsapp-inbox')}
-          >
-            <span>WhatsApp Task Inbox</span>
-            <ArrowRight size={16} />
-          </button>
+          {WHATSAPP_TASKS && (
+            <button
+              type="button"
+              className="quick-access-item"
+              onClick={() => navigate('/whatsapp-inbox')}
+            >
+              <span>WhatsApp Task Inbox</span>
+              <ArrowRight size={16} />
+            </button>
+          )}
         </div>
       </div>
     </div>
@@ -980,10 +984,12 @@ export const DashboardPage = () => {
               </div>
 
               {/* Column 3: WhatsApp Automation */}
-              <div className="fit-column fit-column-wide">
-                {renderPendingDrafts(true)}
-                {renderWhatsAppGroups(true)}
-              </div>
+              {WHATSAPP_TASKS && (
+                <div className="fit-column fit-column-wide">
+                  {renderPendingDrafts(true)}
+                  {renderWhatsAppGroups(true)}
+                </div>
+              )}
             </div>
           </div>
         ) : (
@@ -1036,8 +1042,8 @@ export const DashboardPage = () => {
               {renderUpcomingDeadlines(false)}
               {renderStatusDistribution(false)}
               {renderWorkspaceModules(false)}
-              {renderWhatsAppGroups(false)}
-              {renderPendingDrafts(false)}
+              {WHATSAPP_TASKS && renderWhatsAppGroups(false)}
+              {WHATSAPP_TASKS && renderPendingDrafts(false)}
             </section>
           </>
         )
