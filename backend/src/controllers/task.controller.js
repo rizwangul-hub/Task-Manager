@@ -13,7 +13,7 @@ import { socketService } from '../services/socket.service.js';
 import { taskAssignmentNotificationService } from '../services/taskAssignmentNotification.service.js';
 import { taskAssignmentEmailService } from '../services/taskAssignmentEmail.service.js';
 import { notifyAssignedContact } from '../services/assignmentNotifier.service.js';
-import { runAutomations } from '../services/automation.service.js';
+import { runAutomations, runStatusAutomations } from '../services/automation.service.js';
 import { sendWhatsAppTaskNotification } from '../services/whatsappService.js';
 import { buildCsvString } from '../utils/csv.js';
 import {
@@ -600,7 +600,10 @@ export const taskController = {
         console.info(`[TASK_ASSIGNMENT] Queuing WhatsApp notification for contact ${assignedContact.fullName}.`);
         await notifyAssignedContact(populated, assignedContact, req.user);
       }
-      if (!parent) await runAutomations('task_created', task, { actorId: req.user._id });
+      if (!parent) {
+        await runAutomations('task_created', task, { actorId: req.user._id });
+        if (assignedContact || requestedAssignees.length) await runAutomations('person_assigned', task, { actorId: req.user._id });
+      }
 
       res.status(201).json({
         status: 'success',
@@ -743,7 +746,7 @@ export const taskController = {
             details: { previousValue: prevStatus, newValue: task.status }
           });
           await notificationService.notifyTaskStatusChanged(task, req.user, prevStatus, task.status);
-          await runAutomations('status_changed', task, { actorId: req.user._id, value: task.status });
+          await runStatusAutomations(task, { actorId: req.user._id });
         }
         const newStartDate = task.startDate ? task.startDate.toISOString().split('T')[0] : null;
         if (startDate !== undefined && newStartDate !== prevStartDate) {
@@ -963,11 +966,19 @@ export const taskController = {
       // Dispatch relevant notification triggers
       if (status && task.status !== prevStatus) {
         await notificationService.notifyTaskStatusChanged(populated, req.user, prevStatus, task.status);
-        await runAutomations('status_changed', task, { actorId: req.user._id, value: task.status });
+        await runStatusAutomations(task, { actorId: req.user._id });
       }
 
       if (dueDate !== undefined && newDueDate !== prevDueDate) {
         await notificationService.notifyTaskDueDateChanged(populated, req.user, task.dueDate);
+      }
+
+      if (priority && task.priority !== prevPriority) {
+        await runAutomations('priority_changed', task, { actorId: req.user._id, value: task.priority });
+      }
+      const hasNewLogin = Array.isArray(assignees) && (task.assignees || []).some((person) => !prevAssignees.includes(person.toString()));
+      if (hasNewLogin || (contactAssignmentChanged && populated.assignedContact)) {
+        await runAutomations('person_assigned', task, { actorId: req.user._id });
       }
 
       if (Array.isArray(assignees)) {
@@ -1039,7 +1050,7 @@ export const taskController = {
 
         await notificationService.notifyTaskStatusChanged(task, req.user, prevStatus, status);
         await socketService.emitTask(task, 'task:updated', { type: 'STATUS_CHANGED', taskId: task._id, status });
-        await runAutomations('status_changed', task, { actorId: req.user._id, value: status });
+        await runStatusAutomations(task, { actorId: req.user._id });
       }
 
       res.status(200).json({

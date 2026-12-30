@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import PageContainer from '../components/layout/PageContainer';
 import Button from '../components/ui/Button';
 import FormField from '../components/ui/FormField';
@@ -49,7 +49,8 @@ import {
   Users,
   CheckSquare,
   MoreHorizontal,
-  SlidersHorizontal
+  SlidersHorizontal,
+  Zap
 } from 'lucide-react';
 
 const DEFAULT_COLUMNS = {
@@ -78,6 +79,7 @@ export const AllTasksPage = () => {
   const { toast } = useToast();
   const { user, canManageBoard, canEditTask, canEditBoard } = useAuth();
   const canManage = canManageBoard();
+  const navigate = useNavigate();
 
   // Persistent View Preferences
   const [viewMode, setViewMode] = useState(() => {
@@ -777,6 +779,12 @@ export const AllTasksPage = () => {
           {canManage && (
             <Button variant="secondary" size="sm" onClick={() => setIsActivityOpen(true)}>
               <History size={15} /> Activity log
+            </Button>
+          )}
+
+          {canManage && (
+            <Button variant="secondary" size="sm" onClick={() => navigate(`/automations${projectFilter ? `?board=${projectFilter}` : ''}`)}>
+              <Zap size={15} /> Automate
             </Button>
           )}
 

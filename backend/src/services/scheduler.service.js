@@ -7,7 +7,7 @@ import { env } from '../config/env.js';
 import { logger } from '../utils/logger.js';
 import { taskAssignmentNotificationService } from './taskAssignmentNotification.service.js';
 import { taskAssignmentEmailService } from './taskAssignmentEmail.service.js';
-import { runOverdueAutomations } from './automation.service.js';
+import { runDateAutomations, runOverdueAutomations } from './automation.service.js';
 import { runRepeatSchedules } from './repeat.service.js';
 import { runDateAlerts } from './dateAlert.service.js';
 import { whatsappReminderService } from './whatsappReminder.service.js';
@@ -378,6 +378,7 @@ export const schedulerService = {
         await schedulerService.runDueRemindersCheck();
         await schedulerService.processOutboxRetries();
         await runOverdueAutomations().catch((error) => logger.error('[AUTOMATION] Overdue check failed:', error));
+        await runDateAutomations().catch((error) => logger.error('[AUTOMATION] Date check failed:', error));
         await createRepeatingTasks();
         await sendDateAlerts();
         await whatsappReminderService.deliver();

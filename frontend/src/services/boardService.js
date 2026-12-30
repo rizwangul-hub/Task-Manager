@@ -24,6 +24,7 @@ export const boardService = {
   stopRepeat: (id) => apiClient.delete(`/board/repeats/${id}`),
   getRepeat: (taskId) => apiClient.get(`/board/tasks/${taskId}/repeat`),
   saveRepeat: (taskId, repeat) => apiClient.put(`/board/tasks/${taskId}/repeat`, repeat),
+  getAutomationRuns: (automation) => apiClient.get('/board/automation-runs', { params: { automation: automation || undefined } }),
   getAutomations: () => apiClient.get('/board/automations'),
   createAutomation: (automation) => apiClient.post('/board/automations', automation),
   updateAutomation: (id, automation) => apiClient.put(`/board/automations/${id}`, automation),

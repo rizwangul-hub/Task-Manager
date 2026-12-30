@@ -673,3 +673,43 @@ tr:hover > td > .board-grip, .board-grip:focus-visible, .board-group-header:hove
   .mywork-task-card .status-dropdown-sm, .status-selector-wrap { width: 100%; }
   .mywork-task-card .status-dropdown-sm { height: 40px; max-width: none; }
 }
+
+/* Automations */
+.automation-tabs { overflow-x: auto; scrollbar-width: none; }
+.automation-tabs button { flex-shrink: 0; margin-bottom: 0; }
+.automation-form .automation-hint { margin-bottom: 8px; }
+.automation-runs .text-danger, .automation-text .text-danger { color: #b3263b; }
+.automation-board { margin-bottom: 12px; border-color: var(--border-light); }
+.automation-group { margin: 6px 0 10px; font-size: 16px; font-weight: 500; }
+.automation-recipes button, .automation-text p { font-size: 14px; }
+.automation-tools { display: flex; flex-shrink: 0; }
+.automation-form .automation-line { align-items: flex-start; }
+.automation-form .automation-line > strong { width: 58px; padding-top: 10px; font-weight: 500; }
+.automation-form .automation-line .board-icon-button { margin-top: 5px; }
+.automation-days { display: flex; flex: 1 1 200px; gap: 8px; }
+.automation-days input.input-field { width: 76px; flex: none; }
+.automation-line .input-field.automation-is { flex: 0 1 96px; }
+.automation-line .input-field.automation-words { flex: 1 1 100%; margin-left: 66px; resize: vertical; }
+.automation-add { display: inline-flex; align-items: center; align-self: flex-start; gap: 6px; padding: 6px 8px; border: 0; border-radius: 4px; background: transparent; color: var(--primary); font: inherit; font-size: 14px; cursor: pointer; }
+.automation-add:hover { background: var(--bg-hover); }
+.automation-runs { list-style: none; }
+.automation-runs li { display: flex; align-items: flex-start; gap: 12px; padding: 12px 4px; border-bottom: 1px solid var(--border-light); font-size: 14px; }
+.automation-runs i { width: 10px; height: 10px; flex-shrink: 0; margin-top: 6px; border-radius: 50%; background: #00854d; }
+.automation-runs i.is-wrong { background: #d83a52; }
+.automation-runs div { display: grid; flex: 1; min-width: 0; gap: 2px; overflow-wrap: anywhere; }
+.automation-runs strong { font-weight: 500; }
+.automation-runs a { color: var(--primary); }
+.automation-runs time { flex-shrink: 0; color: var(--text-muted); font-size: 13px; }
+@media (max-width: 768px) {
+  .automation-card { flex-wrap: wrap; }
+  .automation-card .automation-text { flex: 1 1 70%; }
+  .automation-tools { width: 100%; justify-content: flex-end; }
+  .automation-tools .board-icon-button { padding: 11px; }
+  .automation-form .automation-line > strong { width: 100%; padding: 0; }
+  .automation-form .automation-line .input-field { flex-basis: 100%; }
+  .automation-form .automation-line .automation-days .input-field { flex-basis: auto; }
+  .automation-line .input-field.automation-words { margin-left: 0; }
+  .automation-form .automation-line .input-field:has(+ .board-icon-button) { flex: 1 1 60%; }
+  .automation-runs li { flex-wrap: wrap; }
+  .automation-runs time { width: 100%; padding-left: 22px; }
+}

@@ -95,6 +95,7 @@ export const planningController = {
       const rule = await Automation.findOne({
         $or: [
           { 'trigger.type': 'status_changed', 'trigger.value': { $in: removed } },
+          { conditions: { $elemMatch: { field: 'status', value: { $in: removed } } } },
           { actions: { $elemMatch: { type: 'set_status', value: { $in: removed } } } }
         ]
       }).select('name').lean();

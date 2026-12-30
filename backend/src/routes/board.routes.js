@@ -36,6 +36,7 @@ router.get('/repeats', managers, planningController.getRepeats);
 router.delete('/repeats/:id', managers, planningController.stopRepeat);
 
 router.get('/automations', managers, boardController.getAutomations);
+router.get('/automation-runs', managers, boardController.getAutomationRuns);
 router.post('/automations', managers, boardController.saveAutomation);
 router.put('/automations/:id', managers, boardController.saveAutomation);
 router.patch('/automations/:id', managers, boardController.toggleAutomation);

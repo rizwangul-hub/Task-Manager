@@ -8,6 +8,7 @@ import { canEdit, taskAccess } from '../services/access.service.js';
 import { StoredFile } from '../models/storedFile.model.js';
 import { importId } from '../services/import.service.js';
 import { removeUnusedFiles } from './file.controller.js';
+import { runAutomations } from '../services/automation.service.js';
 import { AppError } from '../middleware/errorHandler.js';
 
 export const commentController = {
@@ -104,6 +105,8 @@ export const commentController = {
 
       // Dispatch notifications to assignees and creator
       const mentioned = await notificationService.notifyTaskComment(task, req.user, content.trim(), repliedTo);
+
+      await runAutomations('update_posted', task, { actorId: req.user._id });
 
       const populated = await Comment.findById(comment._id).populate('author', 'name email role');
 

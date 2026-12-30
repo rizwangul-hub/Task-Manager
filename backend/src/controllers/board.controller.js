@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import { randomBytes } from 'node:crypto';
 import { Automation } from '../models/automation.model.js';
+import { AutomationRun } from '../models/automationRun.model.js';
 import { BoardColumn, COLUMN_TYPES, LABEL_COLORS } from '../models/boardColumn.model.js';
 import { BoardGroups } from '../models/boardGroup.model.js';
 import { BoardView } from '../models/boardView.model.js';
@@ -9,10 +10,13 @@ import { Task } from '../models/task.model.js';
 import { TaskEvent } from '../models/taskEvent.model.js';
 import { loadTaskStatuses } from '../models/taskStatus.model.js';
 import { ACCESS, canEdit, isManager, taskAccess } from '../services/access.service.js';
-import { validateAutomation } from '../services/automation.service.js';
+import { runAutomations, validateAutomation } from '../services/automation.service.js';
+import { parseFieldValue } from '../services/fieldValue.js';
 import { ensurePositions, positionBeside, setPosition } from '../services/taskOrder.service.js';
 import { taskController } from './task.controller.js';
 import { AppError } from '../middleware/errorHandler.js';
+
+export { parseFieldValue };
 
 const MAX_COLUMNS = 40;
 const MAX_OPTIONS = 20;
@@ -40,35 +44,6 @@ const parseOptions = (type, options) => {
   if (!parsed.length) throw new AppError('Add at least one label for a dropdown column.', 400);
   if (parsed.length > MAX_OPTIONS) throw new AppError(`A dropdown can have up to ${MAX_OPTIONS} labels.`, 400);
   return parsed;
-};
-
-const isWebLink = (value) => {
-  if (typeof value !== 'string' || value.length > 2000) return false;
-  try {
-    return ['http:', 'https:'].includes(new URL(value).protocol);
-  } catch {
-    return false;
-  }
-};
-
-/** Undefined means the value does not fit the column. */
-export const parseFieldValue = (column, value) => {
-  if (value === null || value === '') return null;
-  switch (column.type) {
-    case 'Text': return typeof value === 'string' ? value.slice(0, 2000) : undefined;
-    case 'Number': return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
-    case 'Date': return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}/.test(value) && !Number.isNaN(Date.parse(value)) ? value : undefined;
-    case 'Checkbox': return typeof value === 'boolean' ? value : undefined;
-    case 'Dropdown': return column.options.some((option) => option.label === value) ? value : undefined;
-    case 'Rating': return Number.isInteger(value) && value >= 1 && value <= 5 ? value : undefined;
-    case 'Link': return isWebLink(value) ? value : undefined;
-    case 'People': {
-      if (!Array.isArray(value) || value.length > 20 || !value.every((id) => typeof id === 'string' && mongoose.isValidObjectId(id))) return undefined;
-      return value.length ? [...new Set(value)] : null;
-    }
-    // A formula is worked out from other columns and never saved
-    default: return undefined;
-  }
 };
 
 /** Run an existing controller for one task, so bulk edits keep its checks, history and notifications. */
@@ -187,8 +162,13 @@ export const boardController = {
   }),
 
   deleteColumn: wrap(async (req, res) => {
-    const column = await BoardColumn.findByIdAndDelete(requireId(req.params.id, 'column'));
+    const column = await BoardColumn.findById(requireId(req.params.id, 'column'));
     if (!column) throw new AppError('Column not found.', 404);
+    const rule = await Automation.findOne({
+      $or: [{ 'trigger.column': column.key }, { 'actions.column': column.key }, { 'conditions.field': column.key }]
+    }).select('name').lean();
+    if (rule) throw new AppError(`The automation "${rule.name}" uses this column. Change or delete it first.`, 409);
+    await column.deleteOne();
     await Task.updateMany({ 'customFields.key': column.key }, { $pull: { customFields: { key: column.key } } });
     res.status(200).json({ status: 'success', message: 'Column deleted.' });
   }),
@@ -197,7 +177,7 @@ export const boardController = {
   setTaskField: wrap(async (req, res) => {
     const id = requireId(req.params.id, 'task');
     const [task, column] = await Promise.all([
-      Task.findById(id).select('assignees assignedContact parentTask project'),
+      Task.findById(id).select('assignees assignedContact parentTask project customFields'),
       BoardColumn.findOne({ key: text(req.body?.key) })
     ]);
     if (!task) throw new AppError('Task not found.', 404);
@@ -223,6 +203,10 @@ export const boardController = {
         { _id: id, 'customFields.key': { $ne: column.key } },
         { $push: { customFields: { key: column.key, label: column.label, type: column.type, value } } }
       );
+    }
+    const previous = task.customFields?.find((field) => field.key === column.key)?.value ?? null;
+    if (JSON.stringify(previous) !== JSON.stringify(value)) {
+      await runAutomations('column_changed', task, { actorId: req.user._id, column: column.key, value });
     }
     res.status(200).json({ status: 'success', data: { key: column.key, value } });
   }),
@@ -397,14 +381,26 @@ export const boardController = {
 
   saveAutomation: wrap(async (req, res) => {
     await loadTaskStatuses();
-    const problem = validateAutomation(req.body || {});
+    const problem = validateAutomation(req.body || {}, await BoardColumn.find().lean());
     if (problem) throw new AppError(problem, 400);
-    const { name, trigger, actions } = req.body;
+    const { name, trigger, conditions = [], actions } = req.body;
+    const hasColumn = ['column_changed', 'date_arrives'].includes(trigger.type);
     const fields = {
       name: name.trim().slice(0, 120),
       project: projectOf(req.body.project),
-      trigger: { type: trigger.type, value: trigger.type === 'status_changed' ? text(trigger.value) : '' },
-      actions: actions.map(({ type, value }) => ({ type, value: text(value).slice(0, 200) }))
+      trigger: {
+        type: trigger.type,
+        value: ['status_changed', 'priority_changed', 'column_changed'].includes(trigger.type) ? text(trigger.value) : '',
+        column: hasColumn ? text(trigger.column) : '',
+        days: trigger.type === 'date_arrives' ? trigger.days : 0
+      },
+      conditions: conditions.map(({ field, isNot, value }) => ({ field, isNot: isNot === true, value: text(value).slice(0, 200) })),
+      actions: actions.map(({ type, value, column, text: words }) => ({
+        type,
+        value: text(value).slice(0, 200),
+        column: type === 'set_column' ? text(column) : '',
+        text: ['post_update', 'notify_contact', 'notify_assigned'].includes(type) ? text(words).slice(0, 1000) : ''
+      }))
     };
     let automation;
     if (req.params.id) {
@@ -433,7 +429,15 @@ export const boardController = {
   deleteAutomation: wrap(async (req, res) => {
     const automation = await Automation.findByIdAndDelete(requireId(req.params.id, 'automation'));
     if (!automation) throw new AppError('Automation not found.', 404);
+    await AutomationRun.deleteMany({ automation: automation._id });
     res.status(200).json({ status: 'success', message: 'Automation deleted.' });
+  }),
+
+  /** The latest runs, of all automations or of one. */
+  getAutomationRuns: wrap(async (req, res) => {
+    const filter = req.query.automation ? { automation: requireId(req.query.automation, 'automation') } : {};
+    const runs = await AutomationRun.find(filter).sort({ ranAt: -1 }).limit(100).lean();
+    res.status(200).json({ status: 'success', data: { runs } });
   })
 };
 

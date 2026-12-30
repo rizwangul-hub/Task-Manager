@@ -4,13 +4,17 @@ import mongoose from 'mongoose';
 import { boardController, parseFieldValue, parseGroups } from '../src/controllers/board.controller.js';
 import { taskController } from '../src/controllers/task.controller.js';
 import { Automation } from '../src/models/automation.model.js';
+import { AutomationRun } from '../src/models/automationRun.model.js';
 import { BoardColumn } from '../src/models/boardColumn.model.js';
 import { BoardGroups } from '../src/models/boardGroup.model.js';
 import { Contact } from '../src/models/contact.model.js';
+import { Comment } from '../src/models/comment.model.js';
+import { DateAlert } from '../src/models/dateAlert.model.js';
+import { Project } from '../src/models/project.model.js';
 import { Task } from '../src/models/task.model.js';
 import { TaskEvent } from '../src/models/taskEvent.model.js';
 import { User } from '../src/models/user.model.js';
-import { runAutomations, runOverdueAutomations, validateAutomation } from '../src/services/automation.service.js';
+import { runAutomations, runDateAutomations, runOverdueAutomations, runStatusAutomations, validateAutomation } from '../src/services/automation.service.js';
 import { emailService } from '../src/services/email.service.js';
 import { notificationService } from '../src/services/notification.service.js';
 import { taskAssignmentEmailService } from '../src/services/taskAssignmentEmail.service.js';
@@ -84,7 +88,7 @@ const automationSetup = (t, rules, taskFields = {}) => {
   t.mock.method(User, 'findOne', () => chain(null));
   Object.defineProperty(mongoose.connection, 'readyState', { value: 1, configurable: true });
   t.after(() => { delete mongoose.connection.readyState; });
-  const log = { emails: [], assigned: [], ruleUpdates: [], created: [], childUpdates: [], saves: 0 };
+  const log = { emails: [], assigned: [], ruleUpdates: [], created: [], childUpdates: [], runs: [], comments: [], saves: 0 };
   const task = {
     _id: id(), title: 'Fix <b>login', taskKey: 'TASK-1', status: 'Done', priority: 'Low', project: null, creator: id(),
     groupTitle: 'General Tasks', assignedContact: null, async save() { log.saves += 1; }, ...taskFields
@@ -93,6 +97,9 @@ const automationSetup = (t, rules, taskFields = {}) => {
     _id: id(), name: 'Rule', project: null, activeSince: new Date('2026-12-01'), ...rule
   }))));
   t.mock.method(Automation, 'updateOne', async (filter, update) => { log.ruleUpdates.push(update); });
+  t.mock.method(AutomationRun, 'create', async (data) => { log.runs.push(data); return { ...data, _id: id() }; });
+  t.mock.method(AutomationRun, 'updateOne', async () => {});
+  t.mock.method(Comment, 'create', async (data) => { log.comments.push(data); });
   t.mock.method(Task, 'findById', () => chain(task));
   t.mock.method(Task, 'updateMany', async (filter, update) => { log.childUpdates.push(update); });
   t.mock.method(Task, 'countDocuments', async () => 0);
@@ -167,6 +174,105 @@ test('an overdue rule runs once per task and skips tasks late before it existed'
   assert.equal(log.saves, 1);
   assert.equal(filter.dueDate.$lte.toISOString(), '2026-12-19T09:00:00.000Z');
   assert.equal(filter.dueDate.$gte.toISOString(), '2026-11-30T00:00:00.000Z');
+});
+
+test('columns, conditions and dates of a rule are validated', () => {
+  const board = id();
+  const columns = [
+    { key: 'custom_date', type: 'Date', label: 'Renewal', project: board, options: [] },
+    { key: 'custom_stage', type: 'Dropdown', label: 'Stage', project: null, options: [{ label: 'New' }] }
+  ];
+  const rule = (change) => validateAutomation({ name: 'R', project: String(board), trigger: { type: 'task_created' }, actions: [{ type: 'archive' }], ...change }, columns);
+  assert.equal(rule({ trigger: { type: 'date_arrives', column: 'custom_date', days: 30 }, conditions: [{ field: 'custom_stage', value: 'New' }] }), null);
+  assert.equal(rule({ trigger: { type: 'date_arrives', column: 'dueDate', days: -2 } }), null);
+  assert.match(rule({ trigger: { type: 'date_arrives', column: 'custom_stage', days: 1 } }), /date column/);
+  assert.match(rule({ trigger: { type: 'date_arrives', column: 'custom_date', days: 1.5 } }), /whole number/);
+  assert.match(rule({ project: null, trigger: { type: 'date_arrives', column: 'custom_date', days: 1 } }), /date column/);
+  assert.match(rule({ trigger: { type: 'column_changed', column: 'gone' } }), /Choose a column/);
+  assert.match(rule({ conditions: [{ field: 'creator', value: 'x' }] }), /condition/);
+  assert.match(rule({ conditions: Array(4).fill({ field: 'status', value: 'Done' }) }), /up to 3/);
+  assert.match(rule({ actions: [{ type: 'set_column', column: 'custom_stage', value: 'Old' }] }), /fits the "Stage"/);
+  assert.equal(rule({ actions: [{ type: 'set_column', column: 'custom_date', value: '14' }] }), null);
+  assert.match(rule({ actions: [{ type: 'move_to_board', value: 'x' }] }), /board/);
+  assert.match(rule({ actions: [{ type: 'post_update', text: ' ' }] }), /Write the update/);
+});
+
+test('a rule only runs when all its conditions are true', async (t) => {
+  const person = id();
+  const rule = (conditions, value) => ({ trigger: onDone, conditions, actions: [{ type: 'set_priority', value }] });
+  const { log, task } = automationSetup(t, [
+    rule([{ field: 'groupTitle', isNot: true, value: 'General Tasks' }], 'High'),
+    rule([{ field: 'custom_vip', isNot: false, value: 'true' }], 'High'),
+    rule([{ field: 'assignedContact', isNot: false, value: String(person) }, { field: 'custom_people', isNot: false, value: String(person) }, { field: 'custom_vip', isNot: false, value: 'false' }], 'Urgent')
+  ], { assignedContact: person, customFields: [{ key: 'custom_people', value: [String(person)] }] });
+  await runAutomations('status_changed', task, { value: 'Done' });
+  assert.equal(task.priority, 'Urgent');
+  assert.equal(log.saves, 1);
+  assert.equal(log.runs.length, 1);
+});
+
+test('a rule can move to another board, fill a column, write an update and use own words', async (t) => {
+  const board = { _id: id(), name: 'Archive', projectKey: 'ARC' };
+  const boss = { _id: id(), fullName: 'Boss', whatsappNumber: '', email: 'boss@pixx.test-mail.com' };
+  const { log, task } = automationSetup(t, [{
+    trigger: { type: 'column_changed', column: 'custom_stage', value: 'New' },
+    actions: [
+      { type: 'move_to_board', value: String(board._id) },
+      { type: 'set_column', column: 'custom_paid', value: 'true' },
+      { type: 'create_item', value: 'Follow up: {item}' },
+      { type: 'post_update', text: 'Now {status} {constructor}' },
+      { type: 'notify_contact', value: String(boss._id), text: 'Look at {item}' }
+    ]
+  }], { customFields: [] });
+  t.mock.method(Project, 'findOne', async () => board);
+  t.mock.method(Project, 'findById', async () => board);
+  t.mock.method(BoardGroups, 'findOne', () => chain({ groups: [{ title: 'Old work' }] }));
+  t.mock.method(BoardColumn, 'findOne', () => chain({ key: 'custom_paid', label: 'Paid', type: 'Checkbox', project: null }));
+  t.mock.method(Contact, 'findOne', async () => boss);
+  assert.equal((await runAutomations('column_changed', task, { column: 'custom_other', value: 'New' })).ran, 0);
+  assert.equal((await runAutomations('column_changed', task, { column: 'custom_stage', value: 'Old' })).ran, 0);
+  await (await runAutomations('column_changed', task, { column: 'custom_stage', value: 'New', actorId: admin._id })).sending;
+  assert.equal(task.project, board._id);
+  assert.equal(task.groupTitle, 'Old work');
+  assert.equal(log.childUpdates[0].$set.project, board._id);
+  assert.equal(task.customFields[0].value, true);
+  assert.equal(log.created[0].title, 'Follow up: Fix <b>login');
+  assert.match(log.comments[0].content, /^Now Done \{constructor\}\n\nAutomation: Rule$/);
+  assert.match(log.emails[0].html, /Look at Fix &#60;b&#62;login/);
+});
+
+test('a date rule runs once for each date, in the morning, and not for dates before it existed', async (t) => {
+  const { log, task } = automationSetup(t, [{
+    _id: id(), trigger: { type: 'date_arrives', column: 'custom_date', days: 7 }, activeSince: new Date('2026-12-20T15:00:00Z'), actions: [{ type: 'set_priority', value: 'High' }]
+  }], { customFields: [{ key: 'custom_date', value: '2026-12-28' }] });
+  const claimed = new Set();
+  t.mock.method(DateAlert, 'create', async ({ key }) => {
+    if (claimed.has(key)) throw Object.assign(new Error('twice'), { code: 11000 });
+    claimed.add(key);
+  });
+  let filter;
+  t.mock.method(Task, 'find', (query) => { filter = query; return chain([task]); });
+  assert.equal(await runDateAutomations(new Date('2026-12-21T05:00:00Z')), 0);
+  assert.equal(await runDateAutomations(new Date('2026-12-21T09:00:00Z')), 1);
+  assert.equal(await runDateAutomations(new Date('2026-12-21T10:00:00Z')), 0);
+  assert.deepEqual(filter.customFields.$elemMatch.value, { $gte: '2026-12-27', $lt: '2026-12-29' });
+  assert.equal(task.priority, 'High');
+  assert.equal(log.saves, 1);
+});
+
+test('the parent is told when its last subitem is done', async (t) => {
+  const parentId = id();
+  const { task } = automationSetup(t, [], { parentTask: null });
+  const asked = [];
+  t.mock.method(Automation, 'find', (query) => { asked.push(query['trigger.type']); return chain([]); });
+  let open = { _id: id() };
+  t.mock.method(Task, 'exists', async () => open);
+  const child = { ...task, _id: id(), parentTask: parentId };
+  await runStatusAutomations(child);
+  assert.deepEqual(asked, ['status_changed']);
+  open = null;
+  await runStatusAutomations(child);
+  assert.deepEqual(asked, ['status_changed', 'status_changed', 'subitems_done']);
 });
 
 test('bulk edits report the tasks that failed', async (t) => {
