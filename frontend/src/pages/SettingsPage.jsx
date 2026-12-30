@@ -5,6 +5,7 @@ import FormField from '../components/ui/FormField';
 import Button from '../components/ui/Button';
 import StatusBadge from '../components/ui/StatusBadge';
 import AlertPreferences from '../components/settings/AlertPreferences';
+import Logins from '../components/settings/Logins';
 import { whatsappService } from '../services/whatsappService';
 import { userService } from '../services/userService';
 import { useAuth } from '../hooks/useAuth';
@@ -27,7 +28,8 @@ import {
   CheckCircle2,
   AlertCircle,
   RotateCcw,
-  QrCode
+  QrCode,
+  KeyRound
 } from 'lucide-react';
 
 const SETTINGS_TABS = [
@@ -35,6 +37,7 @@ const SETTINGS_TABS = [
   { id: 'groups', label: 'Monitored Groups', icon: Users },
   { id: 'ai', label: 'Gemini AI Intelligence', icon: Sparkles },
   { id: 'notifications', label: 'My alerts', icon: Bell },
+  { id: 'logins', label: 'Logins', icon: KeyRound, adminOnly: true },
   { id: 'general', label: 'Workspace & Infrastructure', icon: Settings }
 ];
 
@@ -376,7 +379,7 @@ export const SettingsPage = () => {
     >
       {/* Sleek Modern Settings Navigation Tabs */}
       <div className="settings-tab-nav" role="tablist">
-        {SETTINGS_TABS.map((tab) => {
+        {SETTINGS_TABS.filter((tab) => isAdmin || !tab.adminOnly).map((tab) => {
           const Icon = tab.icon;
           const isActive = activeSettingsTab === tab.id;
           return (
@@ -932,6 +935,8 @@ export const SettingsPage = () => {
       {activeSettingsTab === 'notifications' && (
         <AlertPreferences />
       )}
+
+      {activeSettingsTab === 'logins' && isAdmin && <Logins />}
 
       {/* Tab 5: Workspace & Infrastructure */}
       {activeSettingsTab === 'general' && (

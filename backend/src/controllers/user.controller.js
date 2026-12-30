@@ -1,7 +1,84 @@
 import { User, USER_ROLES, normalizeUserRole, normalizeWhatsAppNumber } from '../models/user.model.js';
+import { Contact } from '../models/contact.model.js';
+import { createPasswordLink, INVITE_TIME } from '../services/account.service.js';
+import { emailService } from '../services/email.service.js';
+import { socketService } from '../services/socket.service.js';
 import { AppError } from '../middleware/errorHandler.js';
 
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/** The login an Admin wants to change. Their own is left out, so nobody locks themselves out. */
+const findOtherLogin = async (req) => {
+  if (!/^[a-f0-9]{24}$/i.test(req.params.id)) throw new AppError('Invalid user ID.', 400);
+  if (req.user._id.toString() === req.params.id) throw new AppError('You cannot change your own login here.', 403);
+  const user = await User.findById(req.params.id);
+  if (!user) throw new AppError('User not found.', 404);
+  return user;
+};
+
 export const userController = {
+  /**
+   * Admin only: change another person's email address or role, or turn their login on or off.
+   * PATCH /api/users/:id/login
+   */
+  updateLogin: async (req, res, next) => {
+    const { role, isActive } = req.body || {};
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : req.body?.email;
+    if (email !== undefined && !(typeof email === 'string' && EMAIL.test(email))) return next(new AppError('Enter a valid email address.', 400));
+    if (role !== undefined && !Object.values(USER_ROLES).includes(role)) return next(new AppError('Choose Member, Manager or Admin.', 400));
+    if (isActive !== undefined && typeof isActive !== 'boolean') return next(new AppError('isActive must be true or false.', 400));
+    try {
+      const user = await findOtherLogin(req);
+      const isNewEmail = email !== undefined && email !== user.email;
+      if (isNewEmail && await User.exists({ email, _id: { $ne: user._id } })) {
+        return next(new AppError('Another login already uses this email address.', 409));
+      }
+      const changes = {};
+      if (isNewEmail) changes.email = email;
+      if (role !== undefined && role !== user.role) changes.role = role;
+      if (isActive !== undefined && isActive !== user.isActive) changes.isActive = isActive;
+      // An imported name becomes a real login once it is turned on
+      if (changes.isActive && user.isImported) Object.assign(changes, { isImported: false, invitedAt: new Date() });
+      if (!Object.keys(changes).length) return res.status(200).json({ status: 'success', data: { user: user.toJSON() } });
+
+      // Whoever had the old address must not get in with it: open sessions and unused links end
+      const mustSignInAgain = isNewEmail || changes.isActive === false;
+      if (mustSignInAgain) changes.passwordChangedAt = new Date();
+      const saved = await User.findOneAndUpdate(
+        { _id: user._id },
+        { $set: changes, ...(mustSignInAgain ? { $unset: { passwordTokenHash: 1, passwordTokenExpires: 1 } } : {}) },
+        { new: true, runValidators: true }
+      );
+      // A contact with this login keeps the same address
+      if (isNewEmail) await Contact.updateMany({ user: user._id }, { $set: { email } });
+      if (mustSignInAgain || changes.role) socketService.disconnectUser(user._id);
+      res.status(200).json({ status: 'success', data: { user: saved.toJSON() } });
+    } catch (error) {
+      if (error.code === 11000) return next(new AppError('Another login already uses this email address.', 409));
+      next(error);
+    }
+  },
+
+  /**
+   * Admin only: email someone a link to choose their password.
+   * POST /api/users/:id/password-link
+   */
+  sendPasswordLink: async (req, res, next) => {
+    try {
+      const user = await findOtherLogin(req);
+      if (!user.isActive) throw new AppError('Turn this login on first.', 400);
+      const url = await createPasswordLink(user, INVITE_TIME);
+      const template = user.lastLogin
+        ? emailService.templates.passwordLink({ name: user.name, url, days: 7 })
+        : emailService.templates.invitation({ name: user.name, inviterName: req.user.name, url });
+      const result = await emailService.sendEmail({ to: user.email, ...template }).catch(() => null);
+      if (!result?.success) throw new AppError('The email could not be sent. Try again later.', 502);
+      res.status(200).json({ status: 'success', message: `Email sent to ${user.email}.` });
+    } catch (error) {
+      next(error);
+    }
+  },
+
   /**
    * List and search users with pagination and role filters
    * GET /api/users

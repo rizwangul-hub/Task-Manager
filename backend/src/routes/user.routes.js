@@ -23,6 +23,10 @@ router.put('/:id', userController.updateUser);
 // Activate/Deactivate user (Disabled - returns 403)
 router.patch('/:id/status', userController.setUserStatus);
 
+// Logins of other people (Admin only)
+router.patch('/:id/login', authorize(USER_ROLES.ADMIN), userController.updateLogin);
+router.post('/:id/password-link', authorize(USER_ROLES.ADMIN), userController.sendPasswordLink);
+
 // Password reset
 router.post('/:id/reset-password', userController.resetPassword);
 

@@ -47,6 +47,13 @@ export const userService = {
     return apiClient.put(`/users/${id}`, userData);
   },
 
+  updateLogin: async (id, changes) => {
+    userService.invalidateCache();
+    return apiClient.patch(`/users/${id}/login`, changes);
+  },
+
+  sendPasswordLink: (id) => apiClient.post(`/users/${id}/password-link`),
+
   setUserStatus: async (id, isActive) => {
     userService.invalidateCache();
     return apiClient.patch(`/users/${id}/status`, { isActive });
