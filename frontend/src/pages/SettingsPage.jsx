@@ -6,6 +6,7 @@ import Button from '../components/ui/Button';
 import StatusBadge from '../components/ui/StatusBadge';
 import AlertPreferences from '../components/settings/AlertPreferences';
 import Logins from '../components/settings/Logins';
+import MorePages from '../components/settings/MorePages';
 import { whatsappService } from '../services/whatsappService';
 import { userService } from '../services/userService';
 import { useAuth } from '../hooks/useAuth';
@@ -377,6 +378,8 @@ export const SettingsPage = () => {
       subtitle="Workspace configuration, notification channels, user profile, and operational defaults."
       badge={<StatusBadge status="active" label="Settings Active" />}
     >
+      <MorePages />
+
       {/* Sleek Modern Settings Navigation Tabs */}
       <div className="settings-tab-nav" role="tablist">
         {SETTINGS_TABS.filter((tab) => isAdmin || !tab.adminOnly).map((tab) => {

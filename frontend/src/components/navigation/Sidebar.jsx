@@ -5,18 +5,12 @@ import BoardList from './BoardList';
 import {
   LayoutDashboard,
   CheckSquare,
-  FolderKanban,
   ContactRound,
   Calendar,
-  BarChart3,
-  Bell,
   Settings,
-  Trash2,
   ChevronsLeft,
   ChevronsRight,
-  Inbox,
-  Users,
-  Zap
+  Inbox
 } from 'lucide-react';
 
 export const Sidebar = ({
@@ -29,20 +23,13 @@ export const Sidebar = ({
   const { canManageBoard, isAdmin } = useAuth();
   const forManagers = (...items) => (canManageBoard() ? items : []);
 
+  // Less used pages are linked from Settings (MorePages)
   const navItems = [
     ...forManagers({ label: 'Dashboard', path: '/', icon: LayoutDashboard }),
     { label: 'My Work', path: '/my-work', icon: CheckSquare },
-    ...forManagers(
-      { label: 'WhatsApp Inbox', path: '/whatsapp-inbox', icon: Inbox },
-      { label: 'Workload', path: '/workload', icon: Users },
-      { label: 'Automations', path: '/automations', icon: Zap }
-    ),
-    { label: 'Projects', path: '/projects', icon: FolderKanban },
+    ...forManagers({ label: 'WhatsApp Inbox', path: '/whatsapp-inbox', icon: Inbox }),
     ...(isAdmin ? [{ label: 'Contacts', path: '/contacts', icon: ContactRound }] : []),
     { label: 'Calendar', path: '/calendar', icon: Calendar },
-    ...forManagers({ label: 'Reports', path: '/reports', icon: BarChart3 }),
-    { label: 'Notifications', path: '/notifications', icon: Bell },
-    ...forManagers({ label: 'Trash', path: '/trash', icon: Trash2 }),
     { label: 'Settings', path: '/settings', icon: Settings },
   ];
 

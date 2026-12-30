@@ -506,3 +506,9 @@ tr:hover > td > .board-grip, .board-grip:focus-visible, .board-group-header:hove
 .login-switch { display: flex; align-items: center; gap: 8px; font-size: 14px; }
 .login-note { margin: 0; color: var(--text-muted); font-size: 13px; }
 @media (max-width: 760px) { .logins li { grid-template-columns: 1fr 1fr auto; } .logins li > div { grid-column: 1 / 4; } }
+
+/* Settings > pages that are not in the side menu */
+.more-pages { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 16px; font-size: 14px; }
+.more-pages span { margin-right: 4px; color: var(--text-muted); }
+.more-pages a { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border: 1px solid var(--border-light); border-radius: 4px; color: var(--text-main); text-decoration: none; }
+.more-pages a:hover { background: var(--bg-hover); }
