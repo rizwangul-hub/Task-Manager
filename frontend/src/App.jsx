@@ -10,6 +10,7 @@ import LoginPage from './pages/LoginPage';
 import UnauthorizedPage from './pages/UnauthorizedPage';
 import DashboardPage from './pages/DashboardPage';
 import MyWorkPage from './pages/MyWorkPage';
+import TrashPage from './pages/TrashPage';
 import AllTasksPage from './pages/AllTasksPage';
 import ProjectsPage from './pages/ProjectsPage';
 import CalendarPage from './pages/CalendarPage';
@@ -62,6 +63,7 @@ function App() {
                 <Route path="whatsapp-inbox" element={managersOnly(<WhatsAppInboxPage />)} />
                 <Route path="projects" element={<ProjectsPage />} />
                 <Route path="import" element={managersOnly(<ImportPage />, ['Admin'])} />
+                <Route path="trash" element={managersOnly(<TrashPage />)} />
                 <Route path="automations" element={managersOnly(<AutomationsPage />)} />
                 <Route path="workload" element={managersOnly(<WorkloadPage />)} />
                 <Route path="contacts" element={managersOnly(<ContactsPage />, ['Admin'])} />

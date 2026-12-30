@@ -22,6 +22,9 @@ export const ToastContainer = () => {
             {iconMap[toast.type] || iconMap.info}
           </div>
           <div className="toast-message">{toast.message}</div>
+          {toast.onUndo && (
+            <button type="button" className="toast-undo-btn" onClick={() => { removeToast(toast.id); void toast.onUndo(); }}>Undo</button>
+          )}
           <button
             type="button"
             className="toast-close-btn"

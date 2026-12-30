@@ -11,6 +11,7 @@ import {
   BarChart3,
   Bell,
   Settings,
+  Trash2,
   ChevronsLeft,
   ChevronsRight,
   Inbox,
@@ -41,6 +42,7 @@ export const Sidebar = ({
     { label: 'Calendar', path: '/calendar', icon: Calendar },
     ...forManagers({ label: 'Reports', path: '/reports', icon: BarChart3 }),
     { label: 'Notifications', path: '/notifications', icon: Bell },
+    ...forManagers({ label: 'Trash', path: '/trash', icon: Trash2 }),
     { label: 'Settings', path: '/settings', icon: Settings },
   ];
 

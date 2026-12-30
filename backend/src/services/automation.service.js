@@ -130,6 +130,8 @@ const applyActions = async (automation, task, actorId) => {
       }
     } else if (type === AUTOMATION_ACTIONS.ARCHIVE) {
       task.isArchived = true;
+      task.archivedAt = new Date();
+      task.archivedBy = null;
       archiveSubitems = true;
     } else if (type === AUTOMATION_ACTIONS.ADD_SUBITEM && !task.parentTask) {
       subitems.push(value);
@@ -141,7 +143,7 @@ const applyActions = async (automation, task, actorId) => {
   }
 
   await task.save();
-  if (archiveSubitems) await Task.updateMany({ parentTask: task._id }, { $set: { isArchived: true } });
+  if (archiveSubitems) await Task.updateMany({ parentTask: task._id, isArchived: false }, { $set: { isArchived: true, archivedAt: task.archivedAt, archivedBy: null } });
   if (subitems.length) {
     const project = task.project ? await Project.findById(idOf(task.project)) : null;
     for (const title of subitems) {

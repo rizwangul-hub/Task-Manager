@@ -64,6 +64,14 @@ const SubitemRows = ({ task, contacts, onCountChange }) => {
     try {
       await taskService.deleteTask(item._id);
       show(items.filter((current) => current._id !== item._id));
+      toast.undo('Subitem moved to the trash.', async () => {
+        try {
+          await taskService.archiveTask(item._id, false);
+          await load();
+        } catch (undoError) {
+          toast.error(undoError.message || 'Could not bring it back.');
+        }
+      });
     } catch (removeError) {
       toast.error(removeError.message || 'Could not remove the subitem.');
     }

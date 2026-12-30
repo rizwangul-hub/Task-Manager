@@ -325,7 +325,9 @@ export const AllTasksPage = () => {
     try {
       const { data } = await boardService.bulkUpdate(ids, changes);
       if (data.failed.length) toast.error(`${data.updated} updated, ${data.failed.length} failed: ${data.failed[0].message}`);
-      else toast.success(`${data.updated} ${data.updated === 1 ? 'task' : 'tasks'} updated.`);
+      else if (changes.isArchived) {
+        toast.undo(`${data.updated} ${data.updated === 1 ? 'task' : 'tasks'} moved to the trash.`, () => handleBulkUpdate(ids, { isArchived: false }));
+      } else toast.success(`${data.updated} ${data.updated === 1 ? 'task' : 'tasks'} updated.`);
       await fetchTasks({ quiet: true });
       return true;
     } catch (err) {
@@ -615,14 +617,21 @@ export const AllTasksPage = () => {
       toast.error('Only managers or admins can delete tasks.');
       return;
     }
-    const confirmed = window.confirm(`Are you sure you want to delete "${taskTitle}"? It will be removed from your board.`);
+    const confirmed = window.confirm(`Are you sure you want to delete "${taskTitle}"? You can bring it back from the trash.`);
     if (!confirmed) return;
 
     try {
       await taskService.deleteTask(taskId);
       setTasks((prev) => prev.filter((t) => t._id !== taskId));
       setTotalTasks((prev) => Math.max(0, prev - 1));
-      toast.success('Task removed from board successfully.');
+      toast.undo('Task moved to the trash.', async () => {
+        try {
+          await taskService.archiveTask(taskId, false);
+          await fetchTasks({ quiet: true });
+        } catch (undoError) {
+          toast.error(undoError.message || 'Could not bring it back.');
+        }
+      });
       if (detailsTaskId === taskId) {
         setIsDetailsOpen(false);
         setDetailsTaskId(null);

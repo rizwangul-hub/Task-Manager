@@ -72,13 +72,20 @@ export const TaskDetailsModal = ({
       toast.error('Only managers or admins can delete tasks.');
       return;
     }
-    const confirmed = window.confirm(`Are you sure you want to delete "${task?.title}"? It will be removed from the system.`);
+    const confirmed = window.confirm(`Are you sure you want to delete "${task?.title}"? You can bring it back from the trash.`);
     if (!confirmed) return;
 
     setDeletingTask(true);
     try {
       await taskService.deleteTask(taskId);
-      toast.success('Task removed successfully.');
+      toast.undo('Task moved to the trash.', async () => {
+        try {
+          await taskService.archiveTask(taskId, false);
+          onTaskUpdated?.();
+        } catch (undoError) {
+          toast.error(undoError.message || 'Could not bring it back.');
+        }
+      });
       onTaskDeleted?.(taskId);
       onClose();
     } catch (err) {

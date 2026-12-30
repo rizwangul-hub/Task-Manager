@@ -29,6 +29,7 @@ router.post('/', authorize(USER_ROLES.ADMIN, USER_ROLES.MANAGER), taskController
 router.get('/export/csv', taskController.exportTasksCsv);
 
 // Get single task
+router.get('/trash', authorize(USER_ROLES.ADMIN, USER_ROLES.MANAGER), taskController.getTrash);
 router.get('/:id', taskController.getTaskById);
 router.get('/:id/whatsapp-notifications', taskController.getWhatsAppNotifications);
 router.post(

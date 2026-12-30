@@ -14,6 +14,7 @@ import { useToast } from '../hooks/useToast';
 import StatusOptions from '../components/ui/StatusOptions';
 import { statusOf, useStatuses } from '../utils/statusStore';
 import { isTaskOverdue, formatDate } from '../utils/date';
+import { groupByTime } from '../utils/timeGroups';
 import {
   CheckSquare,
   AlertTriangle,
@@ -23,7 +24,9 @@ import {
   Download,
   List,
   LayoutGrid,
-  Calendar as CalendarIcon
+  Calendar as CalendarIcon,
+  ChevronDown,
+  ChevronRight
 } from 'lucide-react';
 
 export const MyWorkPage = () => {
@@ -39,6 +42,8 @@ export const MyWorkPage = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [tabFilter, setTabFilter] = useState('all');
+  // Finished work starts closed
+  const [closedGroups, setClosedGroups] = useState({ done: true });
   const [exporting, setExporting] = useState(false);
 
   // Task details modal state
@@ -54,11 +59,7 @@ export const MyWorkPage = () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await taskService.getTasks({
-        assignee: 'me',
-        limit: 100 // load all assigned tasks
-      });
-      setTasks(res.data.tasks || []);
+      setTasks(await taskService.getAllTasks({ assignee: 'me' }));
     } catch (err) {
       setError(err.message || 'Failed to load your personal tasks.');
     } finally {
@@ -130,6 +131,8 @@ export const MyWorkPage = () => {
     return true; // 'all'
   });
 
+  const timeGroups = groupByTime(filteredTasks);
+  const isClosed = (key) => Boolean(closedGroups[key]) && tabFilter === 'all';
   const overdueCount = tasks.filter((t) => isTaskOverdue(t.dueDate) && t.status !== 'Done').length;
 
   return (
@@ -245,8 +248,21 @@ export const MyWorkPage = () => {
               description={`You have no tasks matching the '${tabFilter.replace('_', ' ')}' filter.`}
             />
           ) : (
-            <div className="tasks-cards-grid">
-              {filteredTasks.map((task) => {
+            timeGroups.map(({ key, label, tasks: groupTasks }) => (
+            <section className={`mywork-group is-${key}`} key={key}>
+              <h2>
+                <button
+                  type="button"
+                  aria-expanded={!isClosed(key)}
+                  disabled={tabFilter !== 'all'}
+                  onClick={() => setClosedGroups((current) => ({ ...current, [key]: !current[key] }))}
+                >
+                  {isClosed(key) ? <ChevronRight size={18} /> : <ChevronDown size={18} />}
+                  {label} <span>{groupTasks.length} {groupTasks.length === 1 ? 'item' : 'items'}</span>
+                </button>
+              </h2>
+            {!isClosed(key) && <div className="tasks-cards-grid">
+              {groupTasks.map((task) => {
                 const overdue = isTaskOverdue(task.dueDate) && task.status !== 'Done';
 
                 return (
@@ -316,7 +332,9 @@ export const MyWorkPage = () => {
                   </div>
                 );
               })}
-            </div>
+            </div>}
+            </section>
+            ))
           )}
         </div>
       )}
@@ -330,6 +348,7 @@ export const MyWorkPage = () => {
           setDetailsTaskId(null);
         }}
         onTaskUpdated={fetchMyTasks}
+        onTaskDeleted={fetchMyTasks}
       />
     </PageContainer>
   );

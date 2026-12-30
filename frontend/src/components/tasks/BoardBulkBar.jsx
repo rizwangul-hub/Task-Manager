@@ -59,7 +59,7 @@ const BoardBulkBar = ({ count, contacts, groupNames, onApply, onClear }) => {
         <option value="" disabled>Reminder</option>
         {REMINDER_OPTIONS.map(([days, name]) => <option key={days} value={days}>{name}</option>)}
       </select>
-      <button type="button" disabled={busy} onClick={() => { if (window.confirm(`Delete ${tasksText}? They will be removed from the board.`)) void apply({ isArchived: true }); }}>Delete</button>
+      <button type="button" disabled={busy} onClick={() => { if (window.confirm(`Delete ${tasksText}? You can bring them back from the trash.`)) void apply({ isArchived: true }); }}>Delete</button>
       <button type="button" disabled={busy} onClick={onClear}>Clear selection</button>
     </div>
   );

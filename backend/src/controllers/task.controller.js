@@ -1059,6 +1059,41 @@ export const taskController = {
   },
 
   /**
+   * Deleted tasks, latest first. Subitems that went with their task are not listed on their own.
+   * GET /api/tasks/trash
+   */
+  getTrash: async (req, res, next) => {
+    try {
+      const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+      const limit = 50;
+      const query = {
+        isArchived: true,
+        $or: [{ parentTask: null }, { parentTask: { $nin: await Task.distinct('_id', { isArchived: true, parentTask: null }) } }]
+      };
+      const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
+      if (search) {
+        const regex = new RegExp(escapeRegex(search), 'i');
+        query.$and = [{ $or: [{ title: regex }, { taskKey: regex }] }];
+      }
+      const [tasks, total] = await Promise.all([
+        Task.find(query)
+          .select('title taskKey status groupTitle project parentTask archivedAt archivedBy updatedAt')
+          .populate('project', 'name isArchived')
+          .populate('parentTask', 'title')
+          .populate('archivedBy', 'name')
+          .sort({ archivedAt: -1, updatedAt: -1, _id: -1 })
+          .skip((page - 1) * limit)
+          .limit(limit)
+          .lean(),
+        Task.countDocuments(query)
+      ]);
+      res.status(200).json({ status: 'success', data: { tasks, pagination: { page, total, pages: Math.ceil(total / limit) } } });
+    } catch (error) {
+      next(error);
+    }
+  },
+
+  /**
    * Archive task
    * PATCH /api/tasks/:id/archive
    */
@@ -1076,9 +1111,26 @@ export const taskController = {
         return next(new AppError('Task not found.', 404));
       }
 
-      task.isArchived = isArchived;
+      if (!isArchived && task.parentTask && await Task.exists({ _id: task.parentTask, isArchived: true })) {
+        return next(new AppError('This is a subitem of a deleted task. Restore that task instead.', 400));
+      }
+      if (Boolean(task.isArchived) === isArchived) {
+        return res.status(200).json({ status: 'success', message: 'Nothing to change.' });
+      }
+
+      // Subitems go and come back with their task, but one deleted earlier on its own stays deleted
+      const mark = isArchived
+        ? { isArchived, archivedAt: new Date(), archivedBy: req.user._id }
+        : { isArchived, archivedAt: null, archivedBy: null };
+      const sameTime = task.archivedAt || null;
+      Object.assign(task, mark);
       await task.save();
-      if (!task.parentTask) await Task.updateMany({ parentTask: task._id }, { $set: { isArchived } });
+      if (!task.parentTask) {
+        await Task.updateMany(
+          { parentTask: task._id, isArchived: !isArchived, ...(isArchived ? {} : { archivedAt: sameTime }) },
+          { $set: mark }
+        );
+      }
 
       await TaskEvent.logEvent({
         task: task._id,

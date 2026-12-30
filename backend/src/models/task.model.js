@@ -241,10 +241,13 @@ const taskSchema = new mongoose.Schema(
       default: 0,
       min: 0
     },
+    // Deleted tasks are only archived; the trash lists them and can bring them back
     isArchived: {
       type: Boolean,
       default: false
-    }
+    },
+    archivedAt: { type: Date, default: null },
+    archivedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null }
   },
   {
     timestamps: true

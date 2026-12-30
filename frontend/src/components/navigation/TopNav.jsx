@@ -45,6 +45,7 @@ export const TopNav = ({ onOpenMobileSidebar, apiStatus, isSidebarHidden, onTogg
     '/reports': 'Reports & Analytics',
     '/notifications': 'Notifications',
     '/workload': 'Workload',
+    '/trash': 'Trash',
     '/automations': 'Automations',
     '/contacts': 'Contacts',
     '/whatsapp-inbox': 'WhatsApp Inbox',

@@ -46,6 +46,18 @@ export const taskService = {
     return apiClient.patch(`/tasks/${id}/archive`, { isArchived });
   },
 
+  getTrash: (params) => apiClient.get('/tasks/trash', { params }),
+
+  /** All pages of a list, such as someone's own tasks */
+  getAllTasks: async (params = {}) => {
+    const load = (page) => taskService.getTasks({ ...params, limit: 100, page });
+    const first = await load(1);
+    const pages = first.data.pagination?.pages || first.data.pagination?.totalPages || 1;
+    const rest = await Promise.all(Array.from({ length: Math.min(pages, 20) - 1 }, (_, index) => load(index + 2)));
+    const tasks = [first, ...rest].flatMap((res) => res.data.tasks || []);
+    return [...new Map(tasks.map((task) => [task._id, task])).values()];
+  },
+
   deleteTask: async (id) => {
     taskService.invalidateStatsCache();
     return apiClient.delete(`/tasks/${id}`);

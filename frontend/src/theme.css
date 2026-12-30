@@ -467,3 +467,28 @@ tr:hover > td > .board-grip, .board-grip:focus-visible, .board-group-header:hove
 .column-alerts { order: 1; flex-basis: 100%; margin: 4px 0 8px; padding: 10px; border: 1px solid var(--border-light); border-radius: 6px; }
 .column-alerts p { margin: 0 0 6px; color: var(--text-muted); font-size: 13px; line-height: 1.4; }
 .column-alerts > div { display: flex; gap: 8px; margin-top: 8px; }
+
+/* My Work by time, trash and undo */
+.mywork-group { margin-bottom: 26px; }
+.mywork-group h2 { margin: 0 0 8px; }
+.mywork-group h2 button { display: inline-flex; align-items: center; gap: 6px; padding: 2px 4px; border: 0; background: none; color: var(--group-color, var(--primary)); font: inherit; font-size: 18px; font-weight: 500; cursor: pointer; }
+.mywork-group h2 button:disabled { cursor: default; }
+.mywork-group h2 span { color: var(--text-muted); font-size: 13px; font-weight: 400; }
+.mywork-group .tasks-cards-grid { border-left-color: var(--group-color, var(--primary)); }
+.mywork-group.is-overdue { --group-color: #d83a52; }
+.mywork-group.is-today { --group-color: #007f4f; }
+.mywork-group.is-next { --group-color: #7e3b8a; }
+.mywork-group.is-later { --group-color: #175a63; }
+.mywork-group.is-none, .mywork-group.is-done { --group-color: #676879; }
+.trash-search { display: inline-flex; align-items: center; gap: 8px; width: min(340px, 100%); margin-bottom: 14px; padding: 0 10px; border: 1px solid var(--border-light); border-radius: 6px; color: var(--text-muted); }
+.trash-search input { flex: 1; min-width: 0; height: 36px; border: 0; outline: 0; background: transparent; color: var(--text-main); font: inherit; font-size: 14px; }
+.trash-search:focus-within { border-color: var(--primary); }
+.trash-list { margin: 0; padding: 0; border: 1px solid var(--border-light); border-radius: 8px; list-style: none; }
+.trash-list li { display: grid; grid-template-columns: minmax(0, 1fr) 250px auto; align-items: center; gap: 6px 18px; padding: 10px 14px; border-bottom: 1px solid var(--border-light); }
+.trash-list li:last-child { border-bottom: 0; }
+.trash-list strong { display: block; font-size: 15px; font-weight: 400; overflow-wrap: anywhere; }
+.trash-list span { color: var(--text-muted); font-size: 13px; }
+.trash-pages { display: flex; align-items: center; gap: 12px; margin-top: 14px; font-size: 14px; }
+.trash-hint { margin-top: 18px; color: var(--text-muted); font-size: 14px; }
+.toast-undo-btn { flex: none; padding: 5px 10px; border: 1px solid currentColor; border-radius: 4px; background: transparent; color: var(--primary); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; }
+@media (max-width: 760px) { .trash-list li { grid-template-columns: minmax(0, 1fr) auto; } .trash-list li > div { grid-column: 1 / 3; } }
