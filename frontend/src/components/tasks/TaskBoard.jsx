@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useEffect } from 'react';
+import React, { useMemo, useRef, useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AlignLeft,
@@ -9,9 +9,11 @@ import {
   ChevronRight,
   Columns3,
   FolderKanban,
+  GripVertical,
   Layers,
   MessageSquare,
   Palette,
+  Paperclip,
   Plus,
   Search,
   ContactRound,
@@ -23,6 +25,9 @@ import BoardBulkBar from './BoardBulkBar';
 import BoardColumnManager from './BoardColumnManager';
 import BoardCustomCell from './BoardCustomCell';
 import BoardGroupSummary from './BoardGroupSummary';
+import FilesCell from './FilesCell';
+import { useBoardDrag } from '../../hooks/useBoardDrag';
+import { arrangeColumns, isColumnShown, moveBeside } from '../../utils/boardColumns';
 import SubitemRows from './SubitemRows';
 import GroupMenu from './GroupMenu';
 import { TaskTimer } from '../timer/TimerControls';
@@ -62,8 +67,14 @@ const TaskBoard = ({
   onSubitemCount,
   groupMeta,
   onSaveGroups,
-  hideEmptyGroups
+  hideEmptyGroups,
+  columnLayout,
+  onSaveLayout,
+  onMoveTask,
+  onFileAdded
 }) => {
+  const { drag, begin } = useBoardDrag();
+  const boardRef = useRef(null);
   const { canManageBoard, canEditTask } = useAuth();
   const canManage = canManageBoard();
   const statuses = useStatuses();
@@ -196,6 +207,7 @@ const TaskBoard = ({
   };
 
   const addableColumns = [
+    ['files', 'Files', Paperclip],
     ['assignees', 'Assigned To', ContactRound],
     ['status', 'Status', Check],
     ['dueDate', 'Date', CalendarDays],
@@ -204,8 +216,249 @@ const TaskBoard = ({
     ['key', 'Task ID', AlignLeft]
   ];
 
+  const allColumns = arrangeColumns(customColumns, columnLayout);
+  const shownColumns = allColumns.filter(({ key }) => isColumnShown(key, visibleCols));
+  const titleWidth = columnLayout.find(({ key }) => key === 'title')?.width || (window.innerWidth <= 768 ? 210 : 290);
+  const widths = { title: titleWidth, ...Object.fromEntries(allColumns.map(({ key, width }) => [key, width])) };
+  const saveColumns = (columns, changed = {}) => onSaveLayout([
+    { key: 'title', width: changed.title || columnLayout.find(({ key }) => key === 'title')?.width || null },
+    ...columns.map(({ key }) => ({ key, width: changed[key] || columnLayout.find((column) => column.key === key)?.width || null }))
+  ]);
+
+  const beginResize = (event, key) => {
+    if (event.button !== 0) return;
+    event.stopPropagation();
+    const handle = event.currentTarget;
+    const startX = event.clientX;
+    let width = widths[key];
+    const show = (value) => boardRef.current?.style.setProperty(`--w-${key}`, `${value}px`);
+    const move = (moveEvent) => {
+      width = Math.round(Math.min(600, Math.max(60, widths[key] + moveEvent.clientX - startX)));
+      show(width);
+    };
+    const end = async () => {
+      handle.removeEventListener('pointermove', move);
+      handle.removeEventListener('lostpointercapture', end);
+      if (width !== widths[key] && !await saveColumns(allColumns, { [key]: width })) show(widths[key]);
+    };
+    handle.setPointerCapture(event.pointerId);
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('lostpointercapture', end);
+  };
+
+  const findColumn = (x, y) => {
+    const cell = document.elementFromPoint(x, y)?.closest('th[data-column]');
+    if (!cell) return null;
+    const box = cell.getBoundingClientRect();
+    return { anchorId: cell.dataset.column, side: x < box.left + box.width / 2 ? 'before' : 'after' };
+  };
+  const moveColumn = (key, { anchorId, side }) => {
+    if (key !== anchorId) void saveColumns(moveBeside(allColumns, (column) => column.key === key, (column) => column.key === anchorId, side));
+  };
+  const columnKeys = (event, key) => {
+    const step = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
+    if (!step) return;
+    event.preventDefault();
+    if (event.shiftKey) {
+      void saveColumns(allColumns, { [key]: Math.min(600, Math.max(60, widths[key] + step * 20)) });
+      return;
+    }
+    const neighbour = shownColumns[shownColumns.findIndex((column) => column.key === key) + step];
+    if (neighbour) moveColumn(key, { anchorId: neighbour.key, side: step < 0 ? 'before' : 'after' });
+  };
+
+  const findTaskPlace = (x, y) => {
+    const element = document.elementFromPoint(x, y);
+    const group = element?.closest('[data-group]');
+    if (!group) return null;
+    const title = group.dataset.group;
+    const row = element.closest('tr[data-task]');
+    if (row) {
+      const box = row.getBoundingClientRect();
+      return { group: title, anchorId: row.dataset.task, side: y < box.top + box.height / 2 ? 'before' : 'after' };
+    }
+    const subitems = element.closest('tr[data-parent]');
+    if (subitems) return { group: title, anchorId: subitems.dataset.parent, side: 'after' };
+    const items = groups.find(([name]) => name === title)?.[1] || [];
+    if (!items.length) return { group: title, anchorId: null, side: null };
+    const isTop = Boolean(element.closest('.board-group-header, thead'));
+    return { group: title, anchorId: items[isTop ? 0 : items.length - 1]._id, side: isTop ? 'before' : 'after' };
+  };
+  const dropTask = (task, fromGroup, { group, anchorId, side }) => {
+    if (anchorId === task._id && group === fromGroup) return;
+    const field = { status: 'status', priority: 'priority', groupTitle: 'groupTitle' }[groupBy];
+    onMoveTask(task, field && group !== fromGroup ? { [field]: group } : null, anchorId && anchorId !== task._id ? { anchorId, side } : null);
+  };
+  const taskKeys = (event, task, items, title) => {
+    const step = { ArrowUp: -1, ArrowDown: 1 }[event.key];
+    if (!step) return;
+    event.preventDefault();
+    const neighbour = items[items.indexOf(task) + step];
+    if (neighbour) dropTask(task, title, { group: title, anchorId: neighbour._id, side: step < 0 ? 'before' : 'after' });
+    // The row moved on the page; keep the keyboard on its handle
+    const grip = event.currentTarget;
+    requestAnimationFrame(() => grip.focus());
+  };
+
+  const findGroup = (x, y) => {
+    const group = document.elementFromPoint(x, y)?.closest('[data-group]');
+    if (!group) return null;
+    const box = group.getBoundingClientRect();
+    return { anchorId: group.dataset.group, side: y < box.top + box.height / 2 ? 'before' : 'after' };
+  };
+  const dropGroup = (title, { anchorId, side }) => {
+    if (title !== anchorId) void onSaveGroups(moveBeside(allGroups(), (group) => group.title === title, (group) => group.title === anchorId, side));
+  };
+
+  const popoverOf = (task) => (openPopover?.taskId === task._id ? openPopover.type : null);
+
+  const renderAssignee = (task) => {
+    const { assignedContact } = task;
+    const popoverId = popoverOf(task);
+    return (
+      <td className="board-cell-popover">
+        <button
+          type="button"
+          className="board-assignee-trigger"
+          aria-label={`Assign contact to ${task.title}`}
+          disabled={!canManage}
+          onClick={(e) => {
+            if (popoverId === 'assignees') {
+              setOpenPopover(null);
+            } else {
+              const rect = e.currentTarget.getBoundingClientRect();
+              setOpenPopover({
+                taskId: task._id,
+                type: 'assignees',
+                rect: { top: rect.top, bottom: rect.bottom, left: rect.left, width: rect.width, height: rect.height }
+              });
+              setContactSearch('');
+            }
+          }}
+        >
+          {assignedContact
+            ? <span className="board-avatar" title={assignedContact.fullName}>{getInitials(assignedContact.fullName)}</span>
+            : <span className="board-avatar board-avatar-empty"><Plus size={14} /></span>}
+        </button>
+        {popoverId === 'assignees' && openPopover?.rect && createPortal(
+          <div
+            className="board-popover board-assignee-popover board-assignee-popover-portal"
+            style={{
+              position: 'fixed',
+              zIndex: 99999,
+              width: '260px',
+              left: `${Math.max(12, Math.min(window.innerWidth - 272, openPopover.rect.left + (openPopover.rect.width / 2) - 130))}px`,
+              ...(openPopover.rect.top > 250
+                ? { bottom: `${window.innerHeight - openPopover.rect.top + 6}px`, top: 'auto' }
+                : { top: `${openPopover.rect.bottom + 6}px`, bottom: 'auto' }),
+              maxHeight: '320px',
+              overflowY: 'auto'
+            }}
+          >
+            <div className="board-popover-title">Assign contact</div>
+            <div className="board-assignee-search"><Search size={14} /><input autoFocus placeholder="Search contacts" value={contactSearch} onChange={(event) => setContactSearch(event.target.value)} /></div>
+            <p>The contact will be told by WhatsApp, and by email if they have an address.</p>
+            <div className="board-assignee-list">
+              {contacts.filter((contact) => contact.isActive &&
+                `${contact.fullName} ${contact.whatsappNumber}`.toLowerCase().includes(contactSearch.toLowerCase())
+              ).map((contact) => {
+                const selected = getId(assignedContact) === getId(contact);
+                return <button type="button" key={contact._id} onClick={() => {
+                  setOpenPopover(null);
+                  if (!selected) void onUpdateTask(task, { contactId: contact._id });
+                }}><span className="board-avatar">{getInitials(contact.fullName)}</span><span>{contact.fullName} · {formatWhatsAppNumber(contact.whatsappNumber)}</span>{selected && <Check size={15} />}</button>;
+              })}
+              {contacts.every((contact) => !contact.isActive) && <p>No active contacts. Add one from Contacts.</p>}
+            </div>
+          </div>,
+          document.body
+        )}
+      </td>
+    );
+  };
+
+  const renderStatus = (task) => {
+    const status = statusOf(task.status);
+    const popoverId = popoverOf(task);
+    return (
+      <td className="board-cell-popover">
+        <button
+          type="button"
+          className={`board-status-pill status-color-${status.color}`}
+          disabled={!canEditTask(task)}
+          onClick={(e) => {
+            if (popoverId === 'status') {
+              setOpenPopover(null);
+            } else {
+              const rect = e.currentTarget.getBoundingClientRect();
+              setOpenPopover({
+                taskId: task._id,
+                type: 'status',
+                rect: { top: rect.top, bottom: rect.bottom, left: rect.left, width: rect.width, height: rect.height }
+              });
+            }
+          }}
+        >
+          {status.label}
+        </button>
+        {popoverId === 'status' && canEditTask(task) && openPopover?.rect && createPortal(
+          <div
+            className="board-popover board-status-popover board-status-popover-portal"
+            style={{
+              position: 'fixed',
+              zIndex: 99999,
+              width: '160px',
+              left: `${Math.max(12, Math.min(window.innerWidth - 172, openPopover.rect.left + (openPopover.rect.width / 2) - 80))}px`,
+              ...(openPopover.rect.top > 200
+                ? { bottom: `${window.innerHeight - openPopover.rect.top + 6}px`, top: 'auto' }
+                : { top: `${openPopover.rect.bottom + 6}px`, bottom: 'auto' }),
+              maxHeight: '270px',
+              overflowY: 'auto'
+            }}
+          >
+            {statuses.filter((option) => !option.isHidden || option.key === task.status).map((option) => (
+              <button
+                type="button"
+                key={option.key}
+                onClick={() => {
+                  setOpenPopover(null);
+                  void onUpdateTask(task, { status: option.key });
+                }}
+              >
+                <span className={`status-swatch status-color-${option.color}`} />
+                {option.label}
+                {task.status === option.key && <Check size={14} />}
+              </button>
+            ))}
+            {canManage && <button type="button" className="board-edit-statuses" onClick={() => { setOpenPopover(null); setStatusesOpen(true); }}>Edit statuses</button>}
+          </div>,
+          document.body
+        )}
+      </td>
+    );
+  };
+
+  const renderCell = ({ key, custom }, task) => {
+    if (custom) {
+      return (
+        <td>
+          <BoardCustomCell task={task} column={custom} columns={customColumns} contacts={contacts} disabled={!canEditTask(task)} onSave={(value) => onSetField(task, custom, value)} />
+        </td>
+      );
+    }
+    switch (key) {
+      case 'assignees': return renderAssignee(task);
+      case 'status': return renderStatus(task);
+      case 'priority': return <td className="board-priority-cell"><select className={`board-priority priority-${(task.priority || 'Medium').toLowerCase()}`} aria-label={`Priority of ${task.title}`} value={task.priority || 'Medium'} disabled={!canManage} onChange={(event) => void onUpdateTask(task, { priority: event.target.value })}>{PRIORITY_OPTIONS.map((option) => <option key={option}>{option}</option>)}</select></td>;
+      case 'dueDate': return <td><label className="board-date-cell"><CalendarDays size={14} /><input type="date" aria-label={`Due date for ${task.title}`} value={task.dueDate ? task.dueDate.slice(0, 10) : ''} disabled={!canEditTask(task)} onChange={(event) => void onUpdateTask(task, { dueDate: event.target.value || null })} /></label></td>;
+      case 'timeSpent': return <td><TaskTimer task={task} disabled={!canEditTask(task)} /></td>;
+      case 'files': return <td><FilesCell task={task} disabled={!canEditTask(task)} onOpen={() => onOpenDetails(task, 'attachments')} onAdded={onFileAdded} /></td>;
+      default: return <td className="board-task-key">{task.taskKey}</td>;
+    }
+  };
+
   return (
-    <div className="monday-board-layout">
+    <div className="monday-board-layout" ref={boardRef} style={Object.fromEntries(Object.entries(widths).map(([key, width]) => [`--w-${key}`, `${width}px`]))}>
       <section className="monday-board" aria-label="Task board">
         <div className="board-toolbar">
           <div className="board-toolbar-actions">
@@ -224,16 +477,17 @@ const TaskBoard = ({
             </button>
             <label className="board-sort-control">
               <span>Sort</span>
-              <select value={sortBy} aria-label="Sort tasks" onChange={(event) => onChangeSort(event.target.value, sortOrder)}>
+              <select value={sortBy} aria-label="Sort tasks" onChange={(event) => onChangeSort(event.target.value, event.target.value === 'createdAt' ? 'desc' : 'asc')}>
+                <option value="position">Board order</option>
                 <option value="createdAt">Created date</option>
                 <option value="title">Task name</option>
                 <option value="status">Status</option>
                 <option value="priority">Priority</option>
                 <option value="dueDate">Due date</option>
               </select>
-              <button type="button" aria-label="Toggle sort direction" onClick={() => onChangeSort(sortBy, sortOrder === 'asc' ? 'desc' : 'asc')}>
+              {sortBy !== 'position' && <button type="button" aria-label="Toggle sort direction" onClick={() => onChangeSort(sortBy, sortOrder === 'asc' ? 'desc' : 'asc')}>
                 {sortOrder === 'asc' ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-              </button>
+              </button>}
             </label>
             {columnsOpen && (
               <div className="board-columns-popover">
@@ -247,6 +501,8 @@ const TaskBoard = ({
                 {canManage && (
                   <BoardColumnManager
                     columns={customColumns}
+                    visibleCols={visibleCols}
+                    onToggle={onToggleColumn}
                     selectedProject={projects.find((project) => project._id === selectedProjectId)}
                     onCreate={onCreateColumn}
                     onDelete={onDeleteColumn}
@@ -275,11 +531,15 @@ const TaskBoard = ({
           {groups.map(([groupTitle, groupTasks], groupIndex) => {
             const isCollapsed = Boolean(collapsedGroups[groupTitle]);
             const color = colorOf(groupTitle, groupIndex);
-            const columnCount = 3 + customColumns.length +
-              ['assignees', 'status', 'priority', 'dueDate', 'timeSpent', 'key'].filter((key) => visibleCols[key]).length;
+            const columnCount = 3 + shownColumns.length;
+            const isTaskTarget = drag?.kind === 'task' && drag.target?.group === groupTitle;
+            const groupDrop = drag?.kind === 'group' && drag.id !== groupTitle && drag.target?.anchorId === groupTitle ? `is-drop-${drag.target.side}` : '';
             return (
-              <section className="board-group" style={{ '--group-color': LABEL_HEX[color] }} key={groupTitle}>
+              <section className={`board-group ${isTaskTarget ? 'is-task-target' : ''} ${groupDrop}`} data-group={groupTitle} style={{ '--group-color': LABEL_HEX[color] }} key={groupTitle}>
                 <header className="board-group-header">
+                  {canManage && groupBy === 'groupTitle' && (
+                    <span className="board-grip" title="Drag to move this group" onPointerDown={(event) => begin(event, { kind: 'group', id: groupTitle, label: groupTitle, find: findGroup, drop: (target) => dropGroup(groupTitle, target) })}><GripVertical size={15} /></span>
+                  )}
                   <button
                     type="button"
                     className="group-collapse-button"
@@ -316,7 +576,13 @@ const TaskBoard = ({
 
                 {!isCollapsed && (
                   <div className="board-table-scroll">
-                    <table className="monday-data-table">
+                    <table className="monday-data-table" style={{ minWidth: `calc(104px + ${['title', ...shownColumns.map(({ key }) => key)].map((key) => `var(--w-${key})`).join(' + ')})` }}>
+                      <colgroup>
+                        <col style={{ width: 60 }} />
+                        <col style={{ width: 'var(--w-title)' }} />
+                        {shownColumns.map(({ key }) => <col key={key} style={{ width: `var(--w-${key})` }} />)}
+                        <col />
+                      </colgroup>
                       <thead>
                         <tr>
                           <th className="board-check-column"><input type="checkbox" aria-label={`Select all ${groupTitle} tasks`} checked={groupTasks.length > 0 && groupTasks.every((task) => selectedTaskIds.includes(task._id))} onChange={() => {
@@ -324,14 +590,27 @@ const TaskBoard = ({
                             const allSelected = ids.every((id) => selectedTaskIds.includes(id));
                             setSelectedTaskIds((selected) => allSelected ? selected.filter((id) => !ids.includes(id)) : [...new Set([...selected, ...ids])]);
                           }} /></th>
-                          <th className="board-task-column">Task</th>
-                          {visibleCols.assignees && <th>Assigned To</th>}
-                          {visibleCols.status && <th>Status</th>}
-                          {visibleCols.priority && <th>Priority</th>}
-                          {visibleCols.dueDate && <th>Date</th>}
-                          {visibleCols.timeSpent && <th>Time</th>}
-                          {visibleCols.key && <th>Task ID</th>}
-                          {customColumns.map((column) => <th key={column.key}>{column.label}</th>)}
+                          <th className="board-task-column">Task{canManage && <span className="board-column-resizer" title="Drag to change the width" onPointerDown={(event) => beginResize(event, 'title')} />}</th>
+                          {shownColumns.map(({ key, label }) => (
+                            <th
+                              key={key}
+                              data-column={key}
+                              className={drag?.kind === 'column' && drag.id !== key && drag.target?.anchorId === key ? `is-drop-${drag.target.side}` : ''}
+                            >
+                              {canManage ? (
+                                <span
+                                  className="board-column-name"
+                                  role="button"
+                                  tabIndex={0}
+                                  aria-label={`${label} column. Left and right arrow move it, with Shift they change its width`}
+                                  title="Drag to move this column"
+                                  onPointerDown={(event) => begin(event, { kind: 'column', id: key, label, find: findColumn, drop: (target) => moveColumn(key, target) })}
+                                  onKeyDown={(event) => columnKeys(event, key)}
+                                >{label}</span>
+                              ) : label}
+                              {canManage && <span className="board-column-resizer" title="Drag to change the width" onPointerDown={(event) => beginResize(event, key)} />}
+                            </th>
+                          ))}
                           <th className="board-column-adder">
                             {canManage && <button type="button" aria-label="Add board column" onClick={() => setColumnsOpen((open) => !open)}><Plus size={16} /></button>}
                           </th>
@@ -339,13 +618,21 @@ const TaskBoard = ({
                       </thead>
                       <tbody>
                         {groupTasks.map((task) => {
-                          const status = statusOf(task.status);
-                          const assignedContact = task.assignedContact;
-                          const popoverId = openPopover?.taskId === task._id ? openPopover.type : null;
+                          const dropSide = drag?.kind === 'task' && drag.target?.anchorId === task._id && drag.id !== task._id ? drag.target.side : null;
                           return (
                             <React.Fragment key={task._id}>
-                            <tr className={selectedTaskIds.includes(task._id) ? 'is-selected' : ''}>
+                            <tr data-task={task._id} className={`${selectedTaskIds.includes(task._id) ? 'is-selected' : ''} ${dropSide ? `is-drop-${dropSide}` : ''} ${drag?.id === task._id ? 'is-dragged' : ''}`}>
                               <td className="board-check-column">
+                                {canManage && (
+                                  <button
+                                    type="button"
+                                    className="board-grip"
+                                    aria-label={`Move ${task.title}. Use the up and down arrows`}
+                                    title="Drag to move this task"
+                                    onPointerDown={(event) => begin(event, { kind: 'task', id: task._id, label: task.title, find: findTaskPlace, drop: (target) => dropTask(task, groupTitle, target) })}
+                                    onKeyDown={(event) => taskKeys(event, task, groupTasks, groupTitle)}
+                                  ><GripVertical size={15} /></button>
+                                )}
                                 <input type="checkbox" checked={selectedTaskIds.includes(task._id)} aria-label={`Select ${task.title}`} onChange={() => toggleSelected(task._id)} />
                               </td>
                               <td className="board-task-column">
@@ -431,135 +718,11 @@ const TaskBoard = ({
                                   )}
                                 </div>
                               </td>
-                              {visibleCols.assignees && (
-                                <td className="board-cell-popover">
-                                  <button
-                                    type="button"
-                                    className="board-assignee-trigger"
-                                    aria-label={`Assign contact to ${task.title}`}
-                                    disabled={!canManage}
-                                    onClick={(e) => {
-                                      if (popoverId === 'assignees') {
-                                        setOpenPopover(null);
-                                      } else {
-                                        const rect = e.currentTarget.getBoundingClientRect();
-                                        setOpenPopover({
-                                          taskId: task._id,
-                                          type: 'assignees',
-                                          rect: { top: rect.top, bottom: rect.bottom, left: rect.left, width: rect.width, height: rect.height }
-                                        });
-                                        setContactSearch('');
-                                      }
-                                    }}
-                                  >
-                                    {assignedContact
-                                      ? <span className="board-avatar" title={assignedContact.fullName}>{getInitials(assignedContact.fullName)}</span>
-                                      : <span className="board-avatar board-avatar-empty"><Plus size={14} /></span>}
-                                  </button>
-                                  {popoverId === 'assignees' && openPopover?.rect && createPortal(
-                                    <div
-                                      className="board-popover board-assignee-popover board-assignee-popover-portal"
-                                      style={{
-                                        position: 'fixed',
-                                        zIndex: 99999,
-                                        width: '260px',
-                                        left: `${Math.max(12, Math.min(window.innerWidth - 272, openPopover.rect.left + (openPopover.rect.width / 2) - 130))}px`,
-                                        ...(openPopover.rect.top > 250
-                                          ? { bottom: `${window.innerHeight - openPopover.rect.top + 6}px`, top: 'auto' }
-                                          : { top: `${openPopover.rect.bottom + 6}px`, bottom: 'auto' }),
-                                        maxHeight: '320px',
-                                        overflowY: 'auto'
-                                      }}
-                                    >
-                                      <div className="board-popover-title">Assign contact</div>
-                                      <div className="board-assignee-search"><Search size={14} /><input autoFocus placeholder="Search contacts" value={contactSearch} onChange={(event) => setContactSearch(event.target.value)} /></div>
-                                      <p>The contact will be told by WhatsApp, and by email if they have an address.</p>
-                                      <div className="board-assignee-list">
-                                        {contacts.filter((contact) => contact.isActive &&
-                                          `${contact.fullName} ${contact.whatsappNumber}`.toLowerCase().includes(contactSearch.toLowerCase())
-                                        ).map((contact) => {
-                                          const selected = getId(assignedContact) === getId(contact);
-                                          return <button type="button" key={contact._id} onClick={() => {
-                                            setOpenPopover(null);
-                                            if (!selected) void onUpdateTask(task, { contactId: contact._id });
-                                          }}><span className="board-avatar">{getInitials(contact.fullName)}</span><span>{contact.fullName} · {formatWhatsAppNumber(contact.whatsappNumber)}</span>{selected && <Check size={15} />}</button>;
-                                        })}
-                                        {contacts.every((contact) => !contact.isActive) && <p>No active contacts. Add one from Contacts.</p>}
-                                      </div>
-                                    </div>,
-                                    document.body
-                                  )}
-                                </td>
-                              )}
-                              {visibleCols.status && (
-                                <td className="board-cell-popover">
-                                  <button
-                                    type="button"
-                                    className={`board-status-pill status-color-${status.color}`}
-                                    disabled={!canEditTask(task)}
-                                    onClick={(e) => {
-                                      if (popoverId === 'status') {
-                                        setOpenPopover(null);
-                                      } else {
-                                        const rect = e.currentTarget.getBoundingClientRect();
-                                        setOpenPopover({
-                                          taskId: task._id,
-                                          type: 'status',
-                                          rect: { top: rect.top, bottom: rect.bottom, left: rect.left, width: rect.width, height: rect.height }
-                                        });
-                                      }
-                                    }}
-                                  >
-                                    {status.label}
-                                  </button>
-                                  {popoverId === 'status' && canEditTask(task) && openPopover?.rect && createPortal(
-                                    <div
-                                      className="board-popover board-status-popover board-status-popover-portal"
-                                      style={{
-                                        position: 'fixed',
-                                        zIndex: 99999,
-                                        width: '160px',
-                                        left: `${Math.max(12, Math.min(window.innerWidth - 172, openPopover.rect.left + (openPopover.rect.width / 2) - 80))}px`,
-                                        ...(openPopover.rect.top > 200
-                                          ? { bottom: `${window.innerHeight - openPopover.rect.top + 6}px`, top: 'auto' }
-                                          : { top: `${openPopover.rect.bottom + 6}px`, bottom: 'auto' }),
-                                        maxHeight: '270px',
-                                        overflowY: 'auto'
-                                      }}
-                                    >
-                                      {statuses.filter((option) => !option.isHidden || option.key === task.status).map((option) => (
-                                        <button
-                                          type="button"
-                                          key={option.key}
-                                          onClick={() => {
-                                            setOpenPopover(null);
-                                            void onUpdateTask(task, { status: option.key });
-                                          }}
-                                        >
-                                          <span className={`status-swatch status-color-${option.color}`} />
-                                          {option.label}
-                                          {task.status === option.key && <Check size={14} />}
-                                        </button>
-                                      ))}
-                                      {canManage && <button type="button" className="board-edit-statuses" onClick={() => { setOpenPopover(null); setStatusesOpen(true); }}>Edit statuses</button>}
-                                    </div>,
-                                    document.body
-                                  )}
-                                </td>
-                              )}
-                              {visibleCols.priority && <td className="board-priority-cell"><select className={`board-priority priority-${(task.priority || 'Medium').toLowerCase()}`} aria-label={`Priority of ${task.title}`} value={task.priority || 'Medium'} disabled={!canManage} onChange={(event) => void onUpdateTask(task, { priority: event.target.value })}>{PRIORITY_OPTIONS.map((option) => <option key={option}>{option}</option>)}</select></td>}
-                              {visibleCols.dueDate && <td><label className="board-date-cell"><CalendarDays size={14} /><input type="date" aria-label={`Due date for ${task.title}`} value={task.dueDate ? task.dueDate.slice(0, 10) : ''} disabled={!canEditTask(task)} onChange={(event) => void onUpdateTask(task, { dueDate: event.target.value || null })} /></label></td>}
-                              {visibleCols.timeSpent && <td><TaskTimer task={task} disabled={!canEditTask(task)} /></td>}
-                              {visibleCols.key && <td className="board-task-key">{task.taskKey}</td>}
-                              {customColumns.map((column) => (
-                                <td key={column.key}>
-                                  <BoardCustomCell task={task} column={column} disabled={!canEditTask(task)} onSave={(value) => onSetField(task, column, value)} />
-                                </td>
-                              ))}
+                              {shownColumns.map((column) => <React.Fragment key={column.key}>{renderCell(column, task)}</React.Fragment>)}
                               <td className="board-row-menu-cell"><button type="button" aria-label={`Open ${task.title} details`} onClick={() => onOpenDetails(task)}><ChevronRight size={16} /></button></td>
                             </tr>
                             {expandedTaskIds.includes(task._id) && (
-                              <tr>
+                              <tr data-parent={task._id}>
                                 <td className="board-subitems-cell" colSpan={columnCount}>
                                   <SubitemRows task={task} contacts={contacts} onCountChange={onSubitemCount} />
                                 </td>
@@ -587,7 +750,7 @@ const TaskBoard = ({
                         <Plus size={15} /> Add task
                       </button>
                     )}
-                    <BoardGroupSummary tasks={groupTasks} columns={customColumns} />
+                    <BoardGroupSummary tasks={groupTasks} columns={customColumns.filter(({ key }) => isColumnShown(key, visibleCols))} allColumns={customColumns} />
                   </div>
                 )}
               </section>

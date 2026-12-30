@@ -1,13 +1,16 @@
 import React from 'react';
+import { formulaValue } from '../../utils/formula';
 import { useStatuses } from '../../utils/statusStore';
 
-const BoardGroupSummary = ({ tasks, columns }) => {
+const BoardGroupSummary = ({ tasks, columns, allColumns }) => {
   const statuses = useStatuses();
   if (!tasks.length) return null;
   const done = tasks.filter((task) => task.status === 'Done').length;
-  const totals = columns.filter((column) => column.type === 'Number').map((column) => {
+  const totals = columns.filter((column) => column.type === 'Number' || column.type === 'Formula').map((column) => {
     const values = tasks
-      .map((task) => task.customFields?.find((field) => field.key === column.key)?.value)
+      .map((task) => (column.type === 'Formula'
+        ? formulaValue(column, task, allColumns)
+        : task.customFields?.find((field) => field.key === column.key)?.value))
       .filter((value) => typeof value === 'number');
     return { key: column.key, label: column.label, count: values.length, sum: values.reduce((sum, value) => sum + value, 0) };
   }).filter((total) => total.count);

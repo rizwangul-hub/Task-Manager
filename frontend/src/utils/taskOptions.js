@@ -1,5 +1,5 @@
 export const PRIORITY_OPTIONS = ['Low', 'Medium', 'High', 'Urgent'];
-export const COLUMN_TYPES = ['Text', 'Number', 'Date', 'Dropdown', 'Checkbox'];
+export const COLUMN_TYPES = ['Text', 'Number', 'Date', 'Dropdown', 'Checkbox', 'People', 'Link', 'Rating', 'Formula'];
 export const LABEL_COLORS = ['green', 'orange', 'red', 'blue', 'purple', 'sky', 'gray'];
 export const REMINDER_OPTIONS = [
   [-1, 'No reminder'], [0, 'On the due day'], [1, '1 day before'], [2, '2 days before'],

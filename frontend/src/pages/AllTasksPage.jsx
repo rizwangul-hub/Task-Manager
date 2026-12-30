@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import PageContainer from '../components/layout/PageContainer';
 import Button from '../components/ui/Button';
@@ -11,6 +11,8 @@ import ErrorState from '../components/ui/ErrorState';
 import TaskDetailsModal from '../components/tasks/TaskDetailsModal';
 import ContactFormModal from '../components/contacts/ContactFormModal';
 import { useTimer } from '../context/timerContextDef';
+import BoardViews from '../components/tasks/BoardViews';
+import { isColumnShown, moveBeside } from '../utils/boardColumns';
 import BoardActivity from '../components/tasks/BoardActivity';
 import TaskBoard from '../components/tasks/TaskBoard';
 import KanbanBoard from '../components/kanban/KanbanBoard';
@@ -54,13 +56,22 @@ const DEFAULT_COLUMNS = {
   priority: true,
   dueDate: true,
   timeSpent: false,
+  files: false,
   actions: true
+};
+
+const readColumns = () => {
+  try {
+    return JSON.parse(localStorage.getItem('pixx_task_visible_cols')) || DEFAULT_COLUMNS;
+  } catch {
+    return DEFAULT_COLUMNS;
+  }
 };
 
 export const AllTasksPage = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const { toast } = useToast();
-  const { canManageBoard, canEditTask } = useAuth();
+  const { user, canManageBoard, canEditTask } = useAuth();
   const canManage = canManageBoard();
 
   // Persistent View Preferences
@@ -68,14 +79,7 @@ export const AllTasksPage = () => {
     return localStorage.getItem('pixx_all_tasks_view_mode') || 'table';
   });
 
-  const [visibleCols, setVisibleCols] = useState(() => {
-    try {
-      const saved = localStorage.getItem('pixx_task_visible_cols');
-      return saved ? JSON.parse(saved) : DEFAULT_COLUMNS;
-    } catch {
-      return DEFAULT_COLUMNS;
-    }
-  });
+  const [visibleCols, setVisibleCols] = useState(readColumns);
 
   // Task Data & Pagination
   const [tasks, setTasks] = useState([]);
@@ -93,16 +97,18 @@ export const AllTasksPage = () => {
   // The board is part of the address, so the menu, links and the back button agree
   const projectFilter = searchParams.get('board') || '';
   const [groupMeta, setGroupMeta] = useState([]);
+  const [columnLayout, setColumnLayout] = useState([]);
   const [isActivityOpen, setIsActivityOpen] = useState(false);
   const closeActivity = useCallback(() => setIsActivityOpen(false), []);
   const [contactFilter, setContactFilter] = useState('');
   const [dueDateFrom, setDueDateFrom] = useState('');
   const [dueDateTo, setDueDateTo] = useState('');
+  const [dueFilter, setDueFilter] = useState('');
   const [groupBy, setGroupBy] = useState('groupTitle'); // 'none' | 'status' | 'priority' | 'groupTitle'
 
   // Sorting
-  const [sortBy, setSortBy] = useState('createdAt');
-  const [sortOrder, setSortOrder] = useState('desc');
+  const [sortBy, setSortBy] = useState('position'); // 'position' is the order made by dragging
+  const [sortOrder, setSortOrder] = useState('asc');
 
   // Metadata
   const [projects, setProjects] = useState([]);
@@ -135,16 +141,93 @@ export const AllTasksPage = () => {
   const [formDueDate, setFormDueDate] = useState('');
   const [formError, setFormError] = useState('');
 
+  // Saved views: the open one is part of the address, so it can be bookmarked and sent to others
+  const viewId = searchParams.get('view') || '';
+  const [views, setViews] = useState([]);
+  const activeView = views.find((view) => view._id === viewId);
+  const appliedViewRef = useRef('');
+  const settings = {
+    viewMode, groupBy, sortBy, sortOrder, due: dueFilter, search: search.trim(),
+    status: statusFilter, priority: priorityFilter, contact: contactFilter, columns: visibleCols
+  };
+  const isViewChanged = Boolean(activeView) && Object.keys(settings).some((key) => (key === 'columns'
+    ? Object.keys({ ...settings.columns, ...activeView.settings.columns }).some((column) =>
+      isColumnShown(column, settings.columns) !== isColumnShown(column, activeView.settings.columns))
+    : settings[key] !== activeView.settings[key]));
+
+  useEffect(() => {
+    let isCurrent = true;
+    setViews([]);
+    boardService.getViews(projectFilter)
+      .then((res) => { if (isCurrent) setViews(res.data.views); })
+      .catch(() => {});
+    return () => { isCurrent = false; };
+  }, [projectFilter]);
+
+  useEffect(() => {
+    if (viewId === appliedViewRef.current || (viewId && !activeView)) return;
+    appliedViewRef.current = viewId;
+    const next = activeView?.settings || {
+      groupBy: 'groupTitle', sortBy: 'position', sortOrder: 'asc', due: '', search: '', status: '', priority: '', contact: '',
+      columns: readColumns()
+    };
+    if (next.viewMode) setViewMode(next.viewMode);
+    else setViewMode(localStorage.getItem('pixx_all_tasks_view_mode') || 'table');
+    setGroupBy(next.groupBy);
+    setSortBy(next.sortBy);
+    setSortOrder(next.sortOrder);
+    setDueFilter(next.due);
+    setSearch(next.search);
+    setStatusFilter(next.status);
+    setPriorityFilter(next.priority);
+    setContactFilter(next.contact);
+    setVisibleCols(next.columns);
+    setPage(1);
+  }, [viewId, activeView]);
+
+  const boardAddress = (view) => ({ ...(projectFilter ? { board: projectFilter } : {}), ...(view ? { view } : {}) });
+  const handleCreateView = async (name, isShared) => {
+    try {
+      const { data } = await boardService.createView({ project: projectFilter || null, name, isShared, settings });
+      setViews((current) => [...current, data.view]);
+      setSearchParams(boardAddress(data.view._id));
+      return true;
+    } catch (err) {
+      toast.error(err.message || 'Could not save the view.');
+      return false;
+    }
+  };
+  const handleUpdateView = async (view, changes) => {
+    try {
+      const { data } = await boardService.updateView(view._id, changes);
+      setViews((current) => current.map((item) => (item._id === view._id ? data.view : item)));
+      toast.success('View saved.');
+    } catch (err) {
+      toast.error(err.message || 'Could not save the view.');
+    }
+  };
+  const handleDeleteView = async (view) => {
+    try {
+      await boardService.deleteView(view._id);
+      setSearchParams(boardAddress());
+      setViews((current) => current.filter((item) => item._id !== view._id));
+    } catch (err) {
+      toast.error(err.message || 'Could not delete the view.');
+    }
+  };
+
   // Save view preference
   const handleViewModeChange = (mode) => {
     setViewMode(mode);
+    if (viewId) setSearchParams(projectFilter ? { board: projectFilter } : {});
     localStorage.setItem('pixx_all_tasks_view_mode', mode);
   };
 
   const toggleColumn = (col) => {
-    const updated = { ...visibleCols, [col]: !visibleCols[col] };
+    const updated = { ...visibleCols, [col]: !isColumnShown(col, visibleCols) };
     setVisibleCols(updated);
-    localStorage.setItem('pixx_task_visible_cols', JSON.stringify(updated));
+    // Inside a saved view the choice belongs to that view
+    if (!activeView) localStorage.setItem('pixx_task_visible_cols', JSON.stringify(updated));
   };
 
   const handleOpenDetails = (task, initialTab = 'overview') => {
@@ -237,8 +320,8 @@ export const AllTasksPage = () => {
   };
 
   const loadGroups = useCallback(() => boardService.getGroups(projectFilter)
-    .then((res) => setGroupMeta(res.data.groups))
-    .catch(() => setGroupMeta([])), [projectFilter]);
+    .then((res) => { setGroupMeta(res.data.groups); setColumnLayout(res.data.columns || []); })
+    .catch(() => { setGroupMeta([]); setColumnLayout([]); }), [projectFilter]);
   useEffect(() => { loadGroups(); setPage(1); }, [loadGroups]);
 
   const handleSaveGroups = async (groups) => {
@@ -253,6 +336,47 @@ export const AllTasksPage = () => {
       return false;
     }
   };
+
+  const handleSaveLayout = async (layout) => {
+    const previous = columnLayout;
+    setColumnLayout(layout);
+    try {
+      await boardService.saveLayout(projectFilter, layout);
+      return true;
+    } catch (err) {
+      setColumnLayout(previous);
+      toast.error(err.message || 'Could not save the columns.');
+      return false;
+    }
+  };
+
+  // Moves are sent one after the other, because each place depends on the one before
+  const moveQueueRef = useRef(Promise.resolve());
+  const handleMoveTask = (task, changes, place) => {
+    const isBoardOrder = sortBy === 'position';
+    if (!changes && !isBoardOrder) {
+      toast.info('Choose Sort: Board order to arrange tasks by hand.');
+      return;
+    }
+    const target = isBoardOrder ? place : null;
+    if (!changes && !target) return;
+    setTasks((current) => {
+      const moved = { ...current.find((item) => item._id === task._id), ...changes };
+      const list = current.map((item) => (item._id === task._id ? moved : item));
+      return target ? moveBeside(list, (item) => item === moved, (item) => item._id === target.anchorId, target.side) : list;
+    });
+    moveQueueRef.current = moveQueueRef.current.then(async () => {
+      try {
+        await boardService.moveTask(task._id, { changes: changes || {}, ...target });
+      } catch (err) {
+        toast.error(err.message || 'Could not move the task.');
+        await fetchTasks({ quiet: true });
+      }
+    });
+  };
+
+  const handleFileAdded = (task, attachment) => setTasks((current) => current.map((item) =>
+    (item._id === task._id ? { ...item, attachments: [...(item.attachments || []), attachment] } : item)));
 
   const handleRenameGroup = async (from, to) => {
     try {
@@ -270,7 +394,11 @@ export const AllTasksPage = () => {
 
   // Fetch Tasks with Server-side Pagination & Filters
   // A quiet refresh keeps the board, its open rows and the typing position on screen.
+  const fetchRef = useRef(0);
   const fetchTasks = useCallback(async ({ quiet = false } = {}) => {
+    // A slow answer to older filters must not replace a newer one
+    fetchRef.current += 1;
+    const request = fetchRef.current;
     if (!quiet) setLoading(true);
     setError(null);
     try {
@@ -286,21 +414,23 @@ export const AllTasksPage = () => {
         contactId: contactFilter || undefined,
         dueDateFrom: dueDateFrom || undefined,
         dueDateTo: dueDateTo || undefined,
+        dueFilter: dueFilter || undefined,
         sortBy,
         sortOrder
       });
 
+      if (request !== fetchRef.current) return;
       setTasks(res.data.tasks || []);
       if (res.data.pagination) {
         setTotalTasks(res.data.pagination.total);
         setTotalPages(res.data.pagination.pages);
       }
     } catch (err) {
-      setError(err.message || 'Failed to load tasks.');
+      if (request === fetchRef.current) setError(err.message || 'Failed to load tasks.');
     } finally {
-      setLoading(false);
+      if (request === fetchRef.current) setLoading(false);
     }
-  }, [page, limit, viewMode, search, statusFilter, priorityFilter, projectFilter, contactFilter, dueDateFrom, dueDateTo, sortBy, sortOrder]);
+  }, [page, limit, viewMode, search, statusFilter, priorityFilter, projectFilter, contactFilter, dueDateFrom, dueDateTo, dueFilter, sortBy, sortOrder]);
 
   // Load project metadata
   useEffect(() => {
@@ -394,7 +524,7 @@ export const AllTasksPage = () => {
   const closeDetails = () => {
     setIsDetailsOpen(false);
     setDetailsTaskId(null);
-    if (linkedTaskId) setSearchParams(projectFilter ? { board: projectFilter } : {}, { replace: true });
+    if (linkedTaskId) setSearchParams(boardAddress(viewId), { replace: true });
   };
 
   // Clear all filters
@@ -405,14 +535,15 @@ export const AllTasksPage = () => {
     setContactFilter('');
     setDueDateFrom('');
     setDueDateTo('');
+    setDueFilter('');
     setGroupBy('groupTitle');
     setPage(1);
-    setSearchParams(projectFilter ? { board: projectFilter } : {});
+    setSearchParams(boardAddress(viewId));
   };
 
   const boardName = projects.find((project) => project._id === projectFilter)?.name || (projectFilter ? 'Board' : 'All boards');
   const hasActiveFilters = Boolean(
-    search || statusFilter || priorityFilter || contactFilter || dueDateFrom || dueDateTo || groupBy !== 'groupTitle'
+    search || statusFilter || priorityFilter || contactFilter || dueDateFrom || dueDateTo || dueFilter || groupBy !== 'groupTitle'
   );
 
   // Fast Kanban status transition with rollback
@@ -444,7 +575,8 @@ export const AllTasksPage = () => {
         project: projectFilter || undefined,
         contactId: contactFilter || undefined,
         dueDateFrom: dueDateFrom || undefined,
-        dueDateTo: dueDateTo || undefined
+        dueDateTo: dueDateTo || undefined,
+        dueFilter: dueFilter || undefined
       });
       toast.success('Tasks exported to CSV successfully.');
     } catch (err) {
@@ -609,10 +741,22 @@ export const AllTasksPage = () => {
     >
       <div className="board-tabs" role="group" aria-label="Board view">
         {[['table', 'Main table', List], ['kanban', 'Kanban', LayoutGrid], ['timeline', 'Timeline', CalendarIcon]].map(([mode, label, Icon]) => (
-          <button type="button" key={mode} className={viewMode === mode ? 'active' : ''} aria-pressed={viewMode === mode} onClick={() => handleViewModeChange(mode)}>
+          <button type="button" key={mode} className={!activeView && viewMode === mode ? 'active' : ''} aria-pressed={!activeView && viewMode === mode} onClick={() => handleViewModeChange(mode)}>
             <Icon size={15} /> {label}
           </button>
         ))}
+        <BoardViews
+          views={views}
+          activeId={viewId}
+          isChanged={isViewChanged}
+          canShare={canManage}
+          userId={user?._id}
+          onOpen={(view) => setSearchParams(boardAddress(view._id))}
+          onCreate={handleCreateView}
+          onUpdate={handleUpdateView}
+          onDelete={handleDeleteView}
+          onSaveChanges={() => handleUpdateView(activeView, { settings })}
+        />
       </div>
 
       {isActivityOpen && (
@@ -672,6 +816,19 @@ export const AllTasksPage = () => {
           </select>
 
 
+
+          <select
+            className="filter-select"
+            value={dueFilter}
+            onChange={(e) => { setDueFilter(e.target.value); setPage(1); }}
+            aria-label="Filter by due date"
+          >
+            <option value="">Any date</option>
+            <option value="overdue">Overdue</option>
+            <option value="today">Due today</option>
+            <option value="week">Next 7 days</option>
+            <option value="none">No date</option>
+          </select>
 
           {/* Grouping Select */}
           {viewMode === 'table' && (
@@ -763,6 +920,10 @@ export const AllTasksPage = () => {
             onSetField={handleSetField}
             onBulkUpdate={handleBulkUpdate}
             onRenameGroup={handleRenameGroup}
+            columnLayout={columnLayout}
+            onSaveLayout={handleSaveLayout}
+            onMoveTask={handleMoveTask}
+            onFileAdded={handleFileAdded}
             groupMeta={groupMeta}
             onSaveGroups={handleSaveGroups}
             hideEmptyGroups={hasActiveFilters}

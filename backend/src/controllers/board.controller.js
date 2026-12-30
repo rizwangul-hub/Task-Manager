@@ -3,12 +3,14 @@ import { randomBytes } from 'node:crypto';
 import { Automation } from '../models/automation.model.js';
 import { BoardColumn, COLUMN_TYPES, LABEL_COLORS } from '../models/boardColumn.model.js';
 import { BoardGroups } from '../models/boardGroup.model.js';
+import { BoardView } from '../models/boardView.model.js';
 import { Contact } from '../models/contact.model.js';
 import { Task } from '../models/task.model.js';
 import { TaskEvent } from '../models/taskEvent.model.js';
 import { loadTaskStatuses } from '../models/taskStatus.model.js';
 import { USER_ROLES } from '../models/user.model.js';
 import { validateAutomation } from '../services/automation.service.js';
+import { ensurePositions, positionBeside, setPosition } from '../services/taskOrder.service.js';
 import { taskController } from './task.controller.js';
 import { AppError } from '../middleware/errorHandler.js';
 
@@ -16,6 +18,7 @@ const MAX_COLUMNS = 40;
 const MAX_OPTIONS = 20;
 const MAX_BULK_TASKS = 100;
 const MAX_GROUPS = 100;
+const MAX_VIEWS = 50;
 const ACTIVITY_PAGE = 50;
 const text = (value) => (typeof value === 'string' ? value.trim() : '');
 const wrap = (handler) => (req, res, next) => handler(req, res).catch(next);
@@ -39,6 +42,15 @@ const parseOptions = (type, options) => {
   return parsed;
 };
 
+const isWebLink = (value) => {
+  if (typeof value !== 'string' || value.length > 2000) return false;
+  try {
+    return ['http:', 'https:'].includes(new URL(value).protocol);
+  } catch {
+    return false;
+  }
+};
+
 /** Undefined means the value does not fit the column. */
 export const parseFieldValue = (column, value) => {
   if (value === null || value === '') return null;
@@ -48,6 +60,13 @@ export const parseFieldValue = (column, value) => {
     case 'Date': return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}/.test(value) && !Number.isNaN(Date.parse(value)) ? value : undefined;
     case 'Checkbox': return typeof value === 'boolean' ? value : undefined;
     case 'Dropdown': return column.options.some((option) => option.label === value) ? value : undefined;
+    case 'Rating': return Number.isInteger(value) && value >= 1 && value <= 5 ? value : undefined;
+    case 'Link': return isWebLink(value) ? value : undefined;
+    case 'People': {
+      if (!Array.isArray(value) || value.length > 20 || !value.every((id) => typeof id === 'string' && mongoose.isValidObjectId(id))) return undefined;
+      return value.length ? [...new Set(value)] : null;
+    }
+    // A formula is worked out from other columns and never saved
     default: return undefined;
   }
 };
@@ -75,6 +94,56 @@ export const parseGroups = (groups) => {
   });
 };
 
+export const parseLayout = (columns) => {
+  if (!Array.isArray(columns) || columns.length > MAX_COLUMNS + 20) throw new AppError('Invalid column layout.', 400);
+  const seen = new Set();
+  return columns.map((column) => {
+    const key = text(column?.key);
+    if (!/^\w{1,40}$/.test(key) || seen.has(key)) throw new AppError('Invalid column layout.', 400);
+    seen.add(key);
+    const width = Number.isFinite(column.width) ? Math.round(Math.min(600, Math.max(60, column.width))) : null;
+    return { key, width };
+  });
+};
+
+const VIEW_CHOICES = {
+  viewMode: ['table', 'kanban', 'timeline'],
+  groupBy: ['none', 'status', 'priority', 'groupTitle'],
+  sortBy: ['position', 'createdAt', 'title', 'status', 'priority', 'dueDate'],
+  sortOrder: ['asc', 'desc'],
+  due: ['', 'overdue', 'today', 'week', 'none']
+};
+
+/** Keep only what the board knows, so a saved view can never hold anything else. */
+export const parseViewSettings = (settings) => {
+  if (!settings || typeof settings !== 'object') throw new AppError('Invalid view.', 400);
+  const parsed = {};
+  for (const [key, choices] of Object.entries(VIEW_CHOICES)) {
+    parsed[key] = choices.includes(settings[key]) ? settings[key] : choices[0];
+  }
+  for (const key of ['search', 'status', 'priority', 'contact']) parsed[key] = text(settings[key]).slice(0, 100);
+  parsed.columns = Object.fromEntries(Object.entries(settings.columns || {})
+    .filter(([key, value]) => /^\w{1,40}$/.test(key) && typeof value === 'boolean')
+    .slice(0, MAX_COLUMNS + 20));
+  return parsed;
+};
+
+const parseViewName = (value) => {
+  const name = text(value);
+  if (!name || name.length > 40) throw new AppError('View name must be 1 to 40 characters.', 400);
+  return name;
+};
+const isManager = (user) => user.role !== USER_ROLES.MEMBER;
+
+/** People change their own views; managers also change the shared ones. */
+const requireOwnView = async (req) => {
+  const view = await BoardView.findById(requireId(req.params.id, 'view'));
+  const isOwn = view && String(view.createdBy) === String(req.user._id);
+  if (!view || (!isOwn && !view.isShared)) throw new AppError('View not found.', 404);
+  if (!isOwn && !isManager(req.user)) throw new AppError('Only managers can change a shared view.', 403);
+  return view;
+};
+
 export const boardController = {
   getColumns: wrap(async (req, res) => {
     const columns = await BoardColumn.find().sort({ createdAt: 1 }).lean();
@@ -88,6 +157,8 @@ export const boardController = {
     if (!COLUMN_TYPES.includes(type)) throw new AppError('Choose a valid column type.', 400);
     const project = projectOf(req.body.project);
     const options = parseOptions(type, req.body.options);
+    const formula = type === 'Formula' ? text(req.body.formula) : '';
+    if (type === 'Formula' && (!formula || formula.length > 300)) throw new AppError('Write a formula of up to 300 characters.', 400);
     // Columns created before they were shared keep their key, so their saved values stay visible.
     const key = /^custom_[a-z0-9]{4,20}$/.test(req.body.key || '') ? req.body.key : `custom_${randomBytes(6).toString('hex')}`;
     const existing = await BoardColumn.find().select('key label project').lean();
@@ -96,7 +167,7 @@ export const boardController = {
       (column.label.toLowerCase() === label.toLowerCase() &&
         (!column.project || !project || String(column.project) === String(project))));
     if (clash) throw new AppError('A column with this name already exists.', 409);
-    const column = await BoardColumn.create({ key, label, type, options, project, createdBy: req.user._id });
+    const column = await BoardColumn.create({ key, label, type, options, formula, project, createdBy: req.user._id });
     res.status(201).json({ status: 'success', data: { column } });
   }),
 
@@ -125,6 +196,9 @@ export const boardController = {
     }
     const value = parseFieldValue(column, req.body.value);
     if (value === undefined) throw new AppError(`Invalid value for the '${column.label}' column.`, 400);
+    if (column.type === 'People' && value && await Contact.countDocuments({ _id: { $in: value } }) !== value.length) {
+      throw new AppError('One of these contacts no longer exists.', 400);
+    }
 
     const updated = await Task.updateOne(
       { _id: id, 'customFields.key': column.key },
@@ -162,7 +236,7 @@ export const boardController = {
 
   getGroups: wrap(async (req, res) => {
     const saved = await BoardGroups.findOne({ project: projectOf(req.query.project) }).lean();
-    res.status(200).json({ status: 'success', data: { groups: saved?.groups || [] } });
+    res.status(200).json({ status: 'success', data: { groups: saved?.groups || [], columns: saved?.columns || [] } });
   }),
 
   saveGroups: wrap(async (req, res) => {
@@ -170,6 +244,72 @@ export const boardController = {
     const project = projectOf(req.body.project);
     await BoardGroups.updateOne({ project }, { $set: { groups } }, { upsert: true, runValidators: true });
     res.status(200).json({ status: 'success', data: { groups } });
+  }),
+
+  saveLayout: wrap(async (req, res) => {
+    const columns = parseLayout(req.body?.columns);
+    const project = projectOf(req.body.project);
+    await BoardGroups.updateOne({ project }, { $set: { columns } }, { upsert: true, runValidators: true });
+    res.status(200).json({ status: 'success', data: { columns } });
+  }),
+
+  /** Drop a task beside another one, in the same group or a new one. */
+  moveTask: wrap(async (req, res) => {
+    const id = requireId(req.params.id, 'task');
+    const { anchorId, side } = req.body || {};
+    const changes = Object.entries(req.body?.changes || {}).filter(([key]) => ['groupTitle', 'status', 'priority'].includes(key));
+    if (changes.length > 1) throw new AppError('Choose one change to apply.', 400);
+    if (anchorId && (String(anchorId) === id || !['before', 'after'].includes(side))) throw new AppError('Choose where to put the task.', 400);
+    await ensurePositions();
+    const [task, anchor] = await Promise.all([
+      Task.findById(id).select('position').lean(),
+      anchorId ? Task.findById(requireId(anchorId, 'task')).select('position').lean() : null
+    ]);
+    if (!task) throw new AppError('Task not found.', 404);
+    if (anchorId && !anchor) throw new AppError('The task beside it no longer exists. Refresh the board.', 404);
+    if (changes.length) {
+      await invoke(taskController.updateTask, { params: { id }, body: Object.fromEntries(changes), user: req.user });
+    }
+    if (anchor) await setPosition(id, await positionBeside(anchor, side, task._id));
+    res.status(200).json({ status: 'success', message: 'Task moved.' });
+  }),
+
+  getViews: wrap(async (req, res) => {
+    const views = await BoardView.find({
+      project: projectOf(req.query.project),
+      $or: [{ isShared: true }, { createdBy: req.user._id }]
+    }).sort({ createdAt: 1 }).lean();
+    res.status(200).json({ status: 'success', data: { views } });
+  }),
+
+  createView: wrap(async (req, res) => {
+    const name = parseViewName(req.body?.name);
+    const settings = parseViewSettings(req.body.settings);
+    const project = projectOf(req.body.project);
+    if (await BoardView.countDocuments({ project, createdBy: req.user._id }) >= MAX_VIEWS) {
+      throw new AppError(`You can save up to ${MAX_VIEWS} views on a board.`, 400);
+    }
+    const isShared = req.body.isShared === true && isManager(req.user);
+    const view = await BoardView.create({ project, name, settings, isShared, createdBy: req.user._id });
+    res.status(201).json({ status: 'success', data: { view } });
+  }),
+
+  updateView: wrap(async (req, res) => {
+    const view = await requireOwnView(req);
+    if (req.body?.name !== undefined) view.name = parseViewName(req.body.name);
+    if (req.body?.settings !== undefined) view.settings = parseViewSettings(req.body.settings);
+    if (typeof req.body?.isShared === 'boolean') {
+      if (!isManager(req.user)) throw new AppError('Only managers can share a view.', 403);
+      view.isShared = req.body.isShared;
+    }
+    await view.save();
+    res.status(200).json({ status: 'success', data: { view } });
+  }),
+
+  deleteView: wrap(async (req, res) => {
+    const view = await requireOwnView(req);
+    await BoardView.deleteOne({ _id: view._id });
+    res.status(200).json({ status: 'success', message: 'View deleted.' });
   }),
 
   /** What changed on a board, newest first. */

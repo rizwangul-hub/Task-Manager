@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { COLUMN_TYPES } from './boardColumn.model.js';
 import { isTaskStatus } from './taskStatus.model.js';
 
 export const TASK_STATUSES = {
@@ -187,10 +188,15 @@ const taskSchema = new mongoose.Schema(
       {
         key: { type: String, required: true, trim: true },
         label: { type: String, required: true, trim: true },
-        type: { type: String, enum: ['Text', 'Number', 'Date', 'Dropdown', 'Checkbox'], required: true },
+        type: { type: String, enum: COLUMN_TYPES, required: true },
         value: { type: mongoose.Schema.Types.Mixed, default: null }
       }
     ],
+    // Place on the board, set by dragging; see taskOrder.service.js
+    position: {
+      type: Number,
+      default: null
+    },
     startDate: {
       type: Date,
       default: null
@@ -249,6 +255,7 @@ taskSchema.index({ priority: 1 });
 taskSchema.index({ dueDate: 1 });
 taskSchema.index({ isArchived: 1 });
 taskSchema.index({ parentTask: 1 });
+taskSchema.index({ position: 1 });
 taskSchema.index({ title: 'text', description: 'text' });
 taskSchema.index(
   { creator: 1, creationRequestId: 1 },
@@ -265,6 +272,7 @@ taskSchema.index(
 
 // A new due date deserves fresh reminders and overdue rules.
 taskSchema.pre('save', function (next) {
+  if (this.isNew && this.position === null) this.position = -Date.now();
   if (!this.isNew && this.isModified('dueDate')) {
     this.deadlineAlertSent = false;
     this.overdueAlertSent = false;

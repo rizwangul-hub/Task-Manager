@@ -15,6 +15,7 @@ import { notifyAssignedContact } from '../services/assignmentNotifier.service.js
 import { runAutomations } from '../services/automation.service.js';
 import { sendWhatsAppTaskNotification } from '../services/whatsappService.js';
 import { buildCsvString } from '../utils/csv.js';
+import { ensurePositions } from '../services/taskOrder.service.js';
 import { startOfDay } from '../utils/day.js';
 import { AppError } from '../middleware/errorHandler.js';
 
@@ -41,6 +42,19 @@ const assignedToMe = async (user) => {
   const email = user.email?.trim().toLowerCase();
   const contacts = email ? await Contact.find({ email }).select('_id').lean() : [];
   return { $or: [{ assignees: user._id }, { assignedContact: { $in: contacts.map(({ _id }) => _id) } }] };
+};
+
+/** The quick date choices of the board. */
+const dueFilterQuery = (choice, status) => {
+  const today = startOfDay();
+  const inDays = (days) => new Date(today.getTime() + days * 86_400_000);
+  switch (choice) {
+    case 'overdue': return { dueDate: { $lt: today }, status: status || { $ne: TASK_STATUSES.DONE } };
+    case 'today': return { dueDate: { $gte: today, $lt: inDays(1) } };
+    case 'week': return { dueDate: { $gte: today, $lt: inDays(7) } };
+    case 'none': return { dueDate: null };
+    default: return {};
+  }
 };
 
 export const taskController = {
@@ -107,17 +121,7 @@ export const taskController = {
       }
 
       // Due date quick filters (overdue, today)
-      const now = new Date();
-      if (req.query.dueFilter === 'overdue') {
-        query.dueDate = { $lt: startOfDay(now) };
-        query.status = { $ne: TASK_STATUSES.DONE };
-      } else if (req.query.dueFilter === 'today') {
-        const startOfDay = new Date(now);
-        startOfDay.setHours(0, 0, 0, 0);
-        const endOfDay = new Date(now);
-        endOfDay.setHours(23, 59, 59, 999);
-        query.dueDate = { $gte: startOfDay, $lte: endOfDay };
-      }
+      Object.assign(query, dueFilterQuery(req.query.dueFilter, query.status));
 
       // Date Range Filters (for Calendar, Timeline, & Workspace)
       if (req.query.dueDateFrom || req.query.dueDateTo) {
@@ -178,7 +182,8 @@ export const taskController = {
       // Dynamic sorting
       const sortBy = req.query.sortBy || req.query.sort || 'createdAt';
       const sortOrder = req.query.sortOrder === 'asc' ? 1 : -1;
-      const allowedSortFields = ['createdAt', 'updatedAt', 'dueDate', 'startDate', 'priority', 'status', 'title', 'taskKey', 'totalTimeSpentMinutes'];
+      const allowedSortFields = ['createdAt', 'updatedAt', 'dueDate', 'startDate', 'priority', 'status', 'title', 'taskKey', 'totalTimeSpentMinutes', 'position'];
+      if (sortBy === 'position') await ensurePositions();
       const sort = allowedSortFields.includes(sortBy)
         ? { [sortBy]: sortOrder, _id: -1 }
         : { createdAt: -1 };
@@ -1235,6 +1240,7 @@ export const taskController = {
         query.$or = [{ title: regex }, { taskKey: regex }, { description: regex }];
       }
 
+      Object.assign(query, dueFilterQuery(req.query.dueFilter, query.status));
       if (req.query.dueDateFrom || req.query.dueDateTo) {
         query.dueDate = query.dueDate || {};
         if (req.query.dueDateFrom) query.dueDate.$gte = new Date(req.query.dueDateFrom);

@@ -14,6 +14,14 @@ const boardGroupSchema = new mongoose.Schema(
         title: { type: String, required: true, trim: true, maxlength: 80 },
         color: { type: String, enum: LABEL_COLORS, default: 'blue' }
       }
+    ],
+    // Order and width of the columns; a column without a row here keeps its usual place
+    columns: [
+      {
+        _id: false,
+        key: { type: String, required: true, maxlength: 40 },
+        width: { type: Number, min: 60, max: 600, default: null }
+      }
     ]
   },
   { timestamps: true }

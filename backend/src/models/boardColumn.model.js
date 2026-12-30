@@ -1,6 +1,6 @@
 import mongoose from 'mongoose';
 
-export const COLUMN_TYPES = ['Text', 'Number', 'Date', 'Dropdown', 'Checkbox'];
+export const COLUMN_TYPES = ['Text', 'Number', 'Date', 'Dropdown', 'Checkbox', 'People', 'Link', 'Rating', 'Formula'];
 export const LABEL_COLORS = ['green', 'orange', 'red', 'blue', 'purple', 'sky', 'gray'];
 
 const boardColumnSchema = new mongoose.Schema(
@@ -15,6 +15,8 @@ const boardColumnSchema = new mongoose.Schema(
         color: { type: String, enum: LABEL_COLORS, default: 'gray' }
       }
     ],
+    // Only for formula columns, such as "{Price} * {Quantity}"; worked out on screen
+    formula: { type: String, trim: true, maxlength: 300, default: '' },
     // null shows the column on every board.
     project: { type: mongoose.Schema.Types.ObjectId, ref: 'Project', default: null },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true }

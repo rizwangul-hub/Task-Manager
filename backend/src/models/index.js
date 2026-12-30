@@ -18,6 +18,7 @@ import { TaskDraft, TASK_DRAFT_STATUSES } from './taskDraft.model.js';
 import { WhatsAppProcessingCheckpoint } from './whatsappProcessingCheckpoint.model.js';
 import { Automation } from './automation.model.js';
 import { BoardColumn } from './boardColumn.model.js';
+import { BoardView } from './boardView.model.js';
 import { RepeatSchedule } from './repeatSchedule.model.js';
 import { TaskStatus } from './taskStatus.model.js';
 import { WhatsAppAuth } from './whatsappAuth.model.js';
@@ -43,6 +44,7 @@ export const MODEL_NAMES = {
 export {
   Automation,
   BoardColumn,
+  BoardView,
   RepeatSchedule,
   TaskStatus,
   WhatsAppAuth,
