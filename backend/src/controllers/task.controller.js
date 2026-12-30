@@ -682,6 +682,8 @@ export const taskController = {
 
       const prevStatus = task.status;
       const prevPriority = task.priority;
+      const prevTitle = task.title;
+      const prevGroup = task.groupTitle;
       const prevStartDate = task.startDate ? task.startDate.toISOString().split('T')[0] : null;
       const prevDueDate = task.dueDate ? task.dueDate.toISOString().split('T')[0] : null;
       const prevAssignees = (task.assignees || []).map((a) => a.toString());
@@ -929,7 +931,11 @@ export const taskController = {
         project: task.project?._id || task.project,
         user: req.user._id,
         action: TASK_EVENT_ACTIONS.TASK_UPDATED,
-        details: { title: task.title }
+        details: {
+          title: task.title,
+          ...(task.title !== prevTitle ? { previousTitle: prevTitle } : {}),
+          ...(task.groupTitle !== prevGroup ? { previousGroup: prevGroup, newGroup: task.groupTitle } : {})
+        }
       });
 
       const populated = await Task.findById(task._id)

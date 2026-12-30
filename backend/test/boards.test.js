@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
-import { boardController, parseFieldValue } from '../src/controllers/board.controller.js';
+import { boardController, parseFieldValue, parseGroups } from '../src/controllers/board.controller.js';
 import { taskController } from '../src/controllers/task.controller.js';
 import { Automation } from '../src/models/automation.model.js';
 import { BoardColumn } from '../src/models/boardColumn.model.js';
+import { BoardGroups } from '../src/models/boardGroup.model.js';
 import { Contact } from '../src/models/contact.model.js';
 import { Task } from '../src/models/task.model.js';
 import { TaskEvent } from '../src/models/taskEvent.model.js';
@@ -204,4 +205,57 @@ test('changing the due date allows new reminders', async () => {
   await new Promise((resolve, reject) => Task.schema.s.hooks.execPre('save', task, [], (error) => (error ? reject(error) : resolve())));
   assert.equal(task.overdueAlertSent, false);
   assert.deepEqual([...task.overdueAutomations], []);
+});
+
+test('groups are saved with their colour and order', async (t) => {
+  assert.throws(() => parseGroups([{ title: 'Shop' }, { title: ' Shop ' }]), /used twice/);
+  assert.throws(() => parseGroups([{ title: ' ' }]), /1 to 80/);
+  assert.throws(() => parseGroups('x'), /up to/);
+  let saved;
+  t.mock.method(BoardGroups, 'updateOne', async (filter, update, options) => { saved = { filter, update, options }; });
+  const project = id().toString();
+  const { body } = await call(boardController.saveGroups, {
+    body: { project, groups: [{ title: 'Second', color: 'red' }, { title: 'First', color: 'pink' }] }
+  });
+  assert.deepEqual(body.data.groups, [{ title: 'Second', color: 'red' }, { title: 'First', color: 'blue' }]);
+  assert.equal(saved.filter.project, project);
+  assert.equal(saved.options.upsert, true);
+});
+
+test('renaming a group keeps its colour and place', async (t) => {
+  t.mock.method(Task, 'updateMany', async () => ({ modifiedCount: 2 }));
+  const doc = new BoardGroups({ groups: [{ title: 'Old', color: 'red' }, { title: 'Other', color: 'green' }] });
+  t.mock.method(doc, 'save', async () => doc);
+  let filter;
+  t.mock.method(BoardGroups, 'find', async (value) => { filter = value; return [doc]; });
+  let left = { _id: id() };
+  t.mock.method(Task, 'exists', async () => left);
+  const project = id().toString();
+  await call(boardController.renameGroup, { body: { from: 'Nothing', to: 'New', project } });
+  assert.deepEqual(filter, { project: { $in: [project] } });
+  left = null;
+  await call(boardController.renameGroup, { body: { from: 'Nothing', to: 'New', project } });
+  assert.deepEqual(filter, { project: { $in: [project, null] } });
+  await call(boardController.renameGroup, { body: { from: 'Old', to: 'New' } });
+  assert.deepEqual(filter, {});
+  assert.deepEqual(doc.groups.map(({ title, color }) => [title, color]), [['New', 'red'], ['Other', 'green']]);
+  await call(boardController.renameGroup, { body: { from: 'New', to: 'Other' } });
+  assert.deepEqual(doc.groups.map(({ title }) => title), ['Other']);
+});
+
+test('the activity log names contacts and says when there is more', async (t) => {
+  const contact = id();
+  const event = { _id: id(), action: 'ASSIGNMENT_CHANGED', createdAt: new Date(), user: { name: 'A' }, task: { title: 'T' },
+    details: { previousContactId: null, assignedContactId: contact } };
+  let query;
+  t.mock.method(TaskEvent, 'find', (value) => { query = value; return chain(Array.from({ length: 51 }, () => event)); });
+  t.mock.method(Contact, 'find', () => chain([{ _id: contact, fullName: 'Sana' }]));
+  const project = id().toString();
+  const { body } = await call(boardController.getActivity, { query: { project, before: '2026-12-01T00:00:00Z' } });
+  assert.equal(body.data.activity.length, 50);
+  assert.equal(body.data.hasMore, true);
+  assert.deepEqual(body.data.activity[0].details, { previousValue: null, newValue: 'Sana' });
+  assert.equal(query.project, project);
+  assert.ok(query.createdAt.$lt instanceof Date);
+  await assert.rejects(call(boardController.getActivity, { query: { before: 'soon' } }), /Invalid date/);
 });

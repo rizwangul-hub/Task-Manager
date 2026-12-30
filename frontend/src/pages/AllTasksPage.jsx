@@ -10,6 +10,7 @@ import LoadingState from '../components/ui/LoadingState';
 import ErrorState from '../components/ui/ErrorState';
 import TaskDetailsModal from '../components/tasks/TaskDetailsModal';
 import ContactFormModal from '../components/contacts/ContactFormModal';
+import BoardActivity from '../components/tasks/BoardActivity';
 import TaskBoard from '../components/tasks/TaskBoard';
 import KanbanBoard from '../components/kanban/KanbanBoard';
 import TimelineView from '../components/timeline/TimelineView';
@@ -35,7 +36,7 @@ import {
   LayoutGrid,
   List,
   Calendar as CalendarIcon,
-  Columns,
+  History,
   ChevronLeft,
   ChevronRight,
   ArrowUpDown,
@@ -75,8 +76,6 @@ export const AllTasksPage = () => {
     }
   });
 
-  const [isColMenuOpen, setIsColMenuOpen] = useState(false);
-
   // Task Data & Pagination
   const [tasks, setTasks] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -90,7 +89,11 @@ export const AllTasksPage = () => {
   const [search, setSearch] = useState(searchParams.get('search') || '');
   const [statusFilter, setStatusFilter] = useState('');
   const [priorityFilter, setPriorityFilter] = useState('');
-  const [projectFilter, setProjectFilter] = useState('');
+  // The board is part of the address, so the menu, links and the back button agree
+  const projectFilter = searchParams.get('board') || '';
+  const [groupMeta, setGroupMeta] = useState([]);
+  const [isActivityOpen, setIsActivityOpen] = useState(false);
+  const closeActivity = useCallback(() => setIsActivityOpen(false), []);
   const [contactFilter, setContactFilter] = useState('');
   const [dueDateFrom, setDueDateFrom] = useState('');
   const [dueDateTo, setDueDateTo] = useState('');
@@ -232,10 +235,28 @@ export const AllTasksPage = () => {
     }
   };
 
+  const loadGroups = useCallback(() => boardService.getGroups(projectFilter)
+    .then((res) => setGroupMeta(res.data.groups))
+    .catch(() => setGroupMeta([])), [projectFilter]);
+  useEffect(() => { loadGroups(); setPage(1); }, [loadGroups]);
+
+  const handleSaveGroups = async (groups) => {
+    const previous = groupMeta;
+    setGroupMeta(groups);
+    try {
+      await boardService.saveGroups(projectFilter, groups);
+      return true;
+    } catch (err) {
+      setGroupMeta(previous);
+      toast.error(err.message || 'Could not save the groups.');
+      return false;
+    }
+  };
+
   const handleRenameGroup = async (from, to) => {
     try {
       await boardService.renameGroup(from, to, projectFilter);
-      await fetchTasks({ quiet: true });
+      await Promise.all([fetchTasks({ quiet: true }), loadGroups()]);
       return true;
     } catch (err) {
       toast.error(err.message || 'Could not rename the group.');
@@ -361,17 +382,17 @@ export const AllTasksPage = () => {
     setSearch('');
     setStatusFilter('');
     setPriorityFilter('');
-    setProjectFilter('');
     setContactFilter('');
     setDueDateFrom('');
     setDueDateTo('');
     setGroupBy('groupTitle');
     setPage(1);
-    setSearchParams({});
+    setSearchParams(projectFilter ? { board: projectFilter } : {});
   };
 
+  const boardName = projects.find((project) => project._id === projectFilter)?.name || (projectFilter ? 'Board' : 'All boards');
   const hasActiveFilters = Boolean(
-    search || statusFilter || priorityFilter || projectFilter || contactFilter || dueDateFrom || dueDateTo || groupBy !== 'groupTitle'
+    search || statusFilter || priorityFilter || contactFilter || dueDateFrom || dueDateTo || groupBy !== 'groupTitle'
   );
 
   // Fast Kanban status transition with rollback
@@ -542,34 +563,15 @@ export const AllTasksPage = () => {
 
   return (
     <PageContainer
-      title="All Tasks"
-      subtitle="Comprehensive workspace to plan, assign, schedule, and review company deliverables."
+      title={boardName}
+      className="board-page"
       actions={
         <div className="workspace-top-bar">
-          {/* View Mode Switcher */}
-          <div className="view-mode-toggle" role="group" aria-label="Workspace View">
-            <button
-              className={`toggle-btn ${viewMode === 'table' ? 'active' : ''}`}
-              onClick={() => handleViewModeChange('table')}
-              title="Table View"
-            >
-              <List size={15} /> Table
-            </button>
-            <button
-              className={`toggle-btn ${viewMode === 'kanban' ? 'active' : ''}`}
-              onClick={() => handleViewModeChange('kanban')}
-              title="Kanban Board View"
-            >
-              <LayoutGrid size={15} /> Kanban
-            </button>
-            <button
-              className={`toggle-btn ${viewMode === 'timeline' ? 'active' : ''}`}
-              onClick={() => handleViewModeChange('timeline')}
-              title="Timeline Gantt View"
-            >
-              <CalendarIcon size={15} /> Timeline
-            </button>
-          </div>
+          {canManage && (
+            <Button variant="secondary" size="sm" onClick={() => setIsActivityOpen(true)}>
+              <History size={15} /> Activity log
+            </Button>
+          )}
 
           {/* Export CSV */}
           <Button
@@ -582,23 +584,39 @@ export const AllTasksPage = () => {
             <Download size={15} /> Export CSV
           </Button>
 
-          {/* Create Task Button */}
-          {canManage && (
-            <Button variant="primary" size="sm" onClick={handleOpenCreate}>
-              <Plus size={16} /> New Task
-            </Button>
-          )}
         </div>
       }
     >
-      {/* Workspace Filters & Controls Toolbar */}
+      <div className="board-tabs" role="group" aria-label="Board view">
+        {[['table', 'Main table', List], ['kanban', 'Kanban', LayoutGrid], ['timeline', 'Timeline', CalendarIcon]].map(([mode, label, Icon]) => (
+          <button type="button" key={mode} className={viewMode === mode ? 'active' : ''} aria-pressed={viewMode === mode} onClick={() => handleViewModeChange(mode)}>
+            <Icon size={15} /> {label}
+          </button>
+        ))}
+      </div>
+
+      {isActivityOpen && (
+        <BoardActivity
+          key={projectFilter}
+          boardId={projectFilter}
+          boardName={boardName}
+          onClose={closeActivity}
+          onChanged={() => fetchTasks({ quiet: true })}
+        />
+      )}
+
       <div className="workspace-toolbar">
+        {canManage && (
+          <Button variant="primary" size="sm" onClick={handleOpenCreate}>
+            <Plus size={16} /> New task
+          </Button>
+        )}
         <div className="toolbar-search-wrap">
           <Search size={16} className="search-icon" />
           <input
             type="text"
             className="search-input"
-            placeholder="Search by title, key (e.g. MKT-1), description..."
+            placeholder="Search this board"
             value={search}
             onChange={(e) => {
               setSearch(e.target.value);
@@ -608,17 +626,6 @@ export const AllTasksPage = () => {
         </div>
 
         <div className="toolbar-filters-wrap">
-          <select
-            className="filter-select"
-            value={projectFilter}
-            onChange={(e) => { setProjectFilter(e.target.value); setPage(1); }}
-            aria-label="Choose a board"
-          >
-            <option value="">All boards</option>
-            {projects.map((project) => <option key={project._id} value={project._id}>{project.name}</option>)}
-          </select>
-
-
           {/* Status Filter */}
           <select
             className="filter-select"
@@ -659,36 +666,6 @@ export const AllTasksPage = () => {
               <option value="priority">Group: Priority</option>
               <option value="groupTitle">Group: Board groups</option>
             </select>
-          )}
-
-          {/* Column Visibility Menu Button */}
-          {viewMode === 'table' && (
-            <div className="relative">
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => setIsColMenuOpen(!isColMenuOpen)}
-                title="Configure table columns"
-              >
-                <Columns size={15} /> Columns
-              </Button>
-
-              {isColMenuOpen && (
-                <div className="columns-dropdown-menu">
-                  <div className="dropdown-header">Toggle Columns</div>
-                  {Object.keys(DEFAULT_COLUMNS).map((col) => (
-                    <label key={col} className="col-checkbox-label">
-                      <input
-                        type="checkbox"
-                        checked={visibleCols[col]}
-                        onChange={() => toggleColumn(col)}
-                      />
-                      <span>{col.charAt(0).toUpperCase() + col.slice(1)}</span>
-                    </label>
-                  ))}
-                </div>
-              )}
-            </div>
           )}
 
           {/* Clear Filters Action */}
@@ -763,6 +740,9 @@ export const AllTasksPage = () => {
             onSetField={handleSetField}
             onBulkUpdate={handleBulkUpdate}
             onRenameGroup={handleRenameGroup}
+            groupMeta={groupMeta}
+            onSaveGroups={handleSaveGroups}
+            hideEmptyGroups={hasActiveFilters}
             onSubitemCount={handleSubitemCount}
             selectedProjectId={projectFilter}
             contactFilter={contactFilter}

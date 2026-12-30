@@ -2,7 +2,10 @@ import mongoose from 'mongoose';
 import { randomBytes } from 'node:crypto';
 import { Automation } from '../models/automation.model.js';
 import { BoardColumn, COLUMN_TYPES, LABEL_COLORS } from '../models/boardColumn.model.js';
+import { BoardGroups } from '../models/boardGroup.model.js';
+import { Contact } from '../models/contact.model.js';
 import { Task } from '../models/task.model.js';
+import { TaskEvent } from '../models/taskEvent.model.js';
 import { loadTaskStatuses } from '../models/taskStatus.model.js';
 import { USER_ROLES } from '../models/user.model.js';
 import { validateAutomation } from '../services/automation.service.js';
@@ -12,6 +15,8 @@ import { AppError } from '../middleware/errorHandler.js';
 const MAX_COLUMNS = 40;
 const MAX_OPTIONS = 20;
 const MAX_BULK_TASKS = 100;
+const MAX_GROUPS = 100;
+const ACTIVITY_PAGE = 50;
 const text = (value) => (typeof value === 'string' ? value.trim() : '');
 const wrap = (handler) => (req, res, next) => handler(req, res).catch(next);
 const requireId = (id, label) => {
@@ -55,6 +60,20 @@ const invoke = (handler, req) => new Promise((resolve, reject) => {
   };
   Promise.resolve(handler(req, res, (error) => reject(error || new Error('Request was not handled.')))).catch(reject);
 });
+
+export const parseGroups = (groups) => {
+  if (!Array.isArray(groups) || groups.length > MAX_GROUPS) {
+    throw new AppError(`A board can have up to ${MAX_GROUPS} groups.`, 400);
+  }
+  const seen = new Set();
+  return groups.map((group) => {
+    const title = text(group?.title);
+    if (!title || title.length > 80) throw new AppError('Group name must be 1 to 80 characters.', 400);
+    if (seen.has(title)) throw new AppError(`"${title}" is used twice. Give each group its own name.`, 400);
+    seen.add(title);
+    return { title, color: LABEL_COLORS.includes(group.color) ? group.color : 'blue' };
+  });
+};
 
 export const boardController = {
   getColumns: wrap(async (req, res) => {
@@ -141,6 +160,55 @@ export const boardController = {
     res.status(200).json({ status: 'success', data: { updated: new Set(ids).size - failed.length, failed } });
   }),
 
+  getGroups: wrap(async (req, res) => {
+    const saved = await BoardGroups.findOne({ project: projectOf(req.query.project) }).lean();
+    res.status(200).json({ status: 'success', data: { groups: saved?.groups || [] } });
+  }),
+
+  saveGroups: wrap(async (req, res) => {
+    const groups = parseGroups(req.body?.groups);
+    const project = projectOf(req.body.project);
+    await BoardGroups.updateOne({ project }, { $set: { groups } }, { upsert: true, runValidators: true });
+    res.status(200).json({ status: 'success', data: { groups } });
+  }),
+
+  /** What changed on a board, newest first. */
+  getActivity: wrap(async (req, res) => {
+    const project = projectOf(req.query.project);
+    const before = req.query.before ? new Date(req.query.before) : null;
+    if (before && Number.isNaN(before.getTime())) throw new AppError('Invalid date.', 400);
+    const events = await TaskEvent.find({
+      ...(project ? { project } : {}),
+      ...(before ? { createdAt: { $lt: before } } : {}),
+      // Every save also writes a plain "updated" event; keep only those that say what changed
+      $or: [
+        { action: { $ne: 'TASK_UPDATED' } },
+        { 'details.previousGroup': { $exists: true } },
+        { 'details.previousTitle': { $exists: true } }
+      ]
+    })
+      .sort({ createdAt: -1 })
+      .limit(ACTIVITY_PAGE + 1)
+      .populate('user', 'name')
+      .populate('task', 'title taskKey status priority dueDate groupTitle isArchived')
+      .lean();
+
+    const contactIds = events
+      .flatMap(({ details }) => [details?.previousContactId, details?.assignedContactId])
+      .filter((value) => value && mongoose.isValidObjectId(value));
+    const contacts = contactIds.length
+      ? await Contact.find({ _id: { $in: contactIds } }).select('fullName').lean()
+      : [];
+    const names = new Map(contacts.map(({ _id, fullName }) => [_id.toString(), fullName]));
+    const activity = events.slice(0, ACTIVITY_PAGE).map(({ _id, action, createdAt, user, task, details = {} }) => ({
+      _id, action, createdAt, user, task,
+      details: 'assignedContactId' in details
+        ? { previousValue: names.get(String(details.previousContactId)) || null, newValue: names.get(String(details.assignedContactId)) || null }
+        : details
+    }));
+    res.status(200).json({ status: 'success', data: { activity, hasMore: events.length > ACTIVITY_PAGE } });
+  }),
+
   renameGroup: wrap(async (req, res) => {
     const from = text(req.body?.from);
     const to = text(req.body?.to);
@@ -150,6 +218,18 @@ export const boardController = {
       { groupTitle: from, ...(project ? { project } : {}) },
       { $set: { groupTitle: to } }
     );
+    // "All boards" shares its tasks with every board, so their saved groups follow the new name
+    const boards = [project];
+    if (project && !await Task.exists({ groupTitle: from })) boards.push(null);
+    const savedBoards = await BoardGroups.find(project ? { project: { $in: boards } } : {});
+    for (const saved of savedBoards) {
+      const index = saved.groups.findIndex(({ title }) => title === from);
+      if (index < 0) continue;
+      // Renaming to a group that already exists joins the two
+      if (saved.groups.some(({ title }) => title === to)) saved.groups.splice(index, 1);
+      else saved.groups[index].title = to;
+      await saved.save();
+    }
     res.status(200).json({ status: 'success', data: { updated: result.modifiedCount } });
   }),
 

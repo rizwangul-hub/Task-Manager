@@ -1,19 +1,18 @@
 import React from 'react';
 import { NavLink } from 'react-router-dom';
 import { useAuth } from '../../hooks/useAuth';
+import BoardList from './BoardList';
 import {
   LayoutDashboard,
   CheckSquare,
-  ListTodo,
   FolderKanban,
   ContactRound,
   Calendar,
   BarChart3,
   Bell,
   Settings,
-  ChevronLeft,
-  ChevronRight,
-  Sparkles,
+  ChevronsLeft,
+  ChevronsRight,
   Inbox,
   Users,
   Zap
@@ -31,7 +30,6 @@ export const Sidebar = ({
   const navItems = [
     { label: 'Dashboard', path: '/', icon: LayoutDashboard },
     { label: 'My Work', path: '/my-work', icon: CheckSquare },
-    { label: 'All Tasks', path: '/all-tasks', icon: ListTodo },
     { label: 'WhatsApp Inbox', path: '/whatsapp-inbox', icon: Inbox },
     ...(canManageBoard() ? [{ label: 'Workload', path: '/workload', icon: Users }, { label: 'Automations', path: '/automations', icon: Zap }] : []),
     { label: 'Projects', path: '/projects', icon: FolderKanban },
@@ -57,32 +55,19 @@ export const Sidebar = ({
         className={`app-sidebar ${isCollapsed ? 'collapsed' : ''} ${isHidden && !isMobileOpen ? 'sidebar-hidden' : ''} ${isMobileOpen ? 'mobile-open' : ''}`}
         aria-label="Sidebar Navigation"
       >
-        <div className="sidebar-brand">
-          <div className="brand-logo-container">
-            <div className="brand-logo-mark">
-              <img src="/pwa-192x192.png" alt="Task Manager Logo" className="brand-logo-img" />
-            </div>
-            {!isCollapsed && (
-              <div className="brand-info">
-                <span className="brand-title">Task Manager</span>
-                <span className="brand-subtitle">by PixxTechnologies</span>
-              </div>
-            )}
-          </div>
-
-          <button
-            type="button"
-            className="sidebar-collapse-btn desktop-only"
-            onClick={onToggleCollapse}
-            aria-label={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            title={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-          >
-            {isCollapsed ? <ChevronRight size={16} /> : <ChevronLeft size={16} />}
-          </button>
-        </div>
-
         <nav className="sidebar-nav">
-          <div className="nav-group-title">{!isCollapsed && 'WORKSPACE'}</div>
+          <div className="sidebar-heading">
+            {!isCollapsed && <span>Workspace</span>}
+            <button
+              type="button"
+              className="sidebar-collapse-btn desktop-only"
+              onClick={onToggleCollapse}
+              aria-label={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              title={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            >
+              {isCollapsed ? <ChevronsRight size={17} /> : <ChevronsLeft size={17} />}
+            </button>
+          </div>
           <ul className="nav-list">
             {navItems.map((item) => {
               const Icon = item.icon;
@@ -106,19 +91,9 @@ export const Sidebar = ({
               );
             })}
           </ul>
+          {!isCollapsed && <BoardList onNavigate={onCloseMobile} />}
         </nav>
 
-        <div className="sidebar-footer">
-          <div className="workspace-badge">
-            <div className="workspace-dot" />
-            {!isCollapsed && (
-              <div className="workspace-text">
-                <span className="workspace-name">Private Workspace</span>
-                <span className="workspace-phase">Single User</span>
-              </div>
-            )}
-          </div>
-        </div>
       </aside>
     </>
   );

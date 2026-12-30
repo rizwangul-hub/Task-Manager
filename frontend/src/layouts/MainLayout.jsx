@@ -73,6 +73,13 @@ export const MainLayout = () => {
 
   return (
     <div className={`app-shell ${isSidebarHidden ? 'layout-sidebar-hidden' : ''}`}>
+      <TopNav
+        onOpenMobileSidebar={() => setIsMobileSidebarOpen(true)}
+        apiStatus={apiStatus}
+        isSidebarHidden={isSidebarHidden}
+        onToggleSidebar={toggleSidebarHidden}
+      />
+
       <Sidebar
         isCollapsed={isSidebarCollapsed}
         isHidden={isSidebarHidden}
@@ -82,13 +89,6 @@ export const MainLayout = () => {
       />
 
       <div className={`app-main-layout ${isSidebarCollapsed ? 'sidebar-collapsed' : ''} ${isSidebarHidden ? 'sidebar-hidden' : ''}`}>
-        <TopNav
-          onOpenMobileSidebar={() => setIsMobileSidebarOpen(true)}
-          apiStatus={apiStatus}
-          isSidebarHidden={isSidebarHidden}
-          onToggleSidebar={toggleSidebarHidden}
-        />
-
         <main className={`app-content-area ${isSidebarHidden ? 'content-sidebar-hidden' : ''}`} role="main">
           <Outlet context={{ apiStatus, isSidebarHidden, toggleSidebar: toggleSidebarHidden }} />
         </main>

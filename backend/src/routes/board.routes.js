@@ -15,6 +15,9 @@ router.delete('/columns/:id', managers, boardController.deleteColumn);
 
 router.patch('/tasks/:id/field', boardController.setTaskField);
 router.post('/tasks/bulk', managers, boardController.bulkUpdate);
+router.get('/groups', boardController.getGroups);
+router.put('/groups', managers, boardController.saveGroups);
+router.get('/activity', managers, boardController.getActivity);
 router.post('/groups/rename', managers, boardController.renameGroup);
 
 router.get('/statuses', planningController.getStatuses);

@@ -121,9 +121,9 @@ export const TopNav = ({ onOpenMobileSidebar, apiStatus, isSidebarHidden, onTogg
           aria-label={isSidebarHidden ? "Show Sidebar" : "Hide Sidebar"}
         >
           {isSidebarHidden ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
-          <span className="sidebar-toggle-label">{isSidebarHidden ? 'Show Sidebar' : 'Hide Sidebar'}</span>
         </button>
 
+        <img src="/pwa-192x192.png" alt="" className="header-logo" />
         <div className="breadcrumb-trail">
           <span className="breadcrumb-root">Task Manager</span>
           <span className="breadcrumb-separator">/</span>
@@ -137,7 +137,7 @@ export const TopNav = ({ onOpenMobileSidebar, apiStatus, isSidebarHidden, onTogg
           <input
             type="search"
             className="search-input"
-            placeholder="Search tasks, project keys, or assignments (press Enter)..."
+            placeholder="Search for anything..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             onKeyDown={handleSearchKeyDown}
@@ -160,7 +160,7 @@ export const TopNav = ({ onOpenMobileSidebar, apiStatus, isSidebarHidden, onTogg
         {/* Backend Connectivity Status Indicator */}
         <div className="api-status-pill" title={`API Status: ${apiStatus?.status || 'connecting'}`}>
           <span className={`status-indicator-dot ${apiStatus?.status === 'healthy' ? 'healthy' : apiStatus?.status === 'degraded' ? 'degraded' : 'offline'}`} />
-          <span className="api-status-text desktop-only">
+          <span className="api-status-text">
             {apiStatus?.status === 'healthy' ? 'API Online' : apiStatus?.status === 'degraded' ? 'API (DB Offline)' : 'API Offline'}
           </span>
         </div>

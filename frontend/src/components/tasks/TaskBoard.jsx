@@ -7,7 +7,6 @@ import {
   ChevronUp,
   ChevronDown,
   ChevronRight,
-  CirclePlus,
   Columns3,
   FolderKanban,
   Layers,
@@ -25,12 +24,13 @@ import BoardColumnManager from './BoardColumnManager';
 import BoardCustomCell from './BoardCustomCell';
 import BoardGroupSummary from './BoardGroupSummary';
 import SubitemRows from './SubitemRows';
-import { DEFAULT_GROUP, PRIORITY_OPTIONS } from '../../utils/taskOptions';
+import GroupMenu from './GroupMenu';
+import { DEFAULT_GROUP, LABEL_HEX, PRIORITY_OPTIONS } from '../../utils/taskOptions';
 import StatusManager from './StatusManager';
 import { statusOf, useStatuses } from '../../utils/statusStore';
 import { formatWhatsAppNumber } from '../../utils/phone';
 
-const GROUP_COLORS = ['pink', 'green', 'purple', 'blue', 'orange'];
+const GROUP_COLORS = ['blue', 'green', 'purple', 'orange', 'red', 'sky'];
 
 const getId = (value) => (value?._id || value)?.toString();
 const getInitials = (name = '') =>
@@ -59,7 +59,10 @@ const TaskBoard = ({
   onSetField,
   onBulkUpdate,
   onRenameGroup,
-  onSubitemCount
+  onSubitemCount,
+  groupMeta,
+  onSaveGroups,
+  hideEmptyGroups
 }) => {
   const { canManageBoard, canEditTask } = useAuth();
   const canManage = canManageBoard();
@@ -102,7 +105,6 @@ const TaskBoard = ({
   const [selectedTaskIds, setSelectedTaskIds] = useState([]);
   const [columnsOpen, setColumnsOpen] = useState(false);
   const [expandedTaskIds, setExpandedTaskIds] = useState([]);
-  const [newGroups, setNewGroups] = useState([]);
   const customColumns = columns;
 
   const groups = useMemo(() => {
@@ -115,12 +117,24 @@ const TaskBoard = ({
       if (!result.has(title)) result.set(title, []);
       result.get(title).push(task);
     });
-    if (groupBy === 'groupTitle') {
-      newGroups.forEach((title) => { if (!result.has(title)) result.set(title, []); });
-    }
-    return [...result.entries()];
-  }, [tasks, groupBy, newGroups]);
-  const groupNames = [...new Set([DEFAULT_GROUP, ...tasks.map((task) => task.groupTitle || DEFAULT_GROUP), ...newGroups])];
+    if (groupBy !== 'groupTitle') return [...result.entries()];
+    // Saved groups come first in their saved order, then any group only the tasks know
+    const saved = groupMeta.map(({ title }) => title);
+    return [...new Set([...saved, ...result.keys()])]
+      .map((title) => [title, result.get(title) || []])
+      .filter(([, items]) => items.length || !hideEmptyGroups);
+  }, [tasks, groupBy, groupMeta, hideEmptyGroups]);
+  const colorOf = (title, index) => {
+    if (groupBy === 'status') return statusOf(title).color;
+    return groupMeta.find((group) => group.title === title)?.color || GROUP_COLORS[index % GROUP_COLORS.length];
+  };
+  const groupNames = [...new Set([DEFAULT_GROUP, ...groupMeta.map(({ title }) => title), ...tasks.map((task) => task.groupTitle || DEFAULT_GROUP)])];
+  // Groups hidden by a filter must stay in the saved list
+  const allGroups = () => {
+    const known = groupMeta.map(({ title, color }) => ({ title, color }));
+    groups.forEach(([title], index) => { if (!known.some((group) => group.title === title)) known.push({ title, color: colorOf(title, index) }); });
+    return known;
+  };
   // A task that left the page through a filter must not be edited by mistake.
   const selectedIds = selectedTaskIds.filter((id) => tasks.some((task) => task._id === id));
 
@@ -155,19 +169,30 @@ const TaskBoard = ({
     if (await onQuickCreate(title, placement)) setQuickCreateTitle('');
   };
 
-  const addGroup = () => {
+  const addGroup = async () => {
     const name = window.prompt('Name of the new group')?.trim().slice(0, 80);
     if (!name) return;
-    setNewGroups((current) => [...new Set([...current, name])]);
-    startQuickCreate(name);
+    const known = allGroups();
+    if (known.some((group) => group.title === name) ||
+      await onSaveGroups([...known, { title: name, color: GROUP_COLORS[known.length % GROUP_COLORS.length] }])) startQuickCreate(name);
+  };
+
+  const moveGroup = (title, step) => {
+    const list = allGroups();
+    // Swap with the neighbour on screen; a filter may hide groups in between
+    const shown = groups.map(([name]) => name);
+    const neighbour = shown[shown.indexOf(title) + step];
+    const from = list.findIndex((group) => group.title === title);
+    const to = list.findIndex((group) => group.title === neighbour);
+    if (to < 0) return;
+    [list[from], list[to]] = [list[to], list[from]];
+    void onSaveGroups(list);
   };
 
   const renameGroup = async (title) => {
     const name = window.prompt('New name for this group', title)?.trim().slice(0, 80);
     if (!name || name === title) return;
-    if (await onRenameGroup(title, name)) {
-      setNewGroups((current) => current.map((item) => (item === title ? name : item)));
-    }
+    await onRenameGroup(title, name);
   };
 
   const addableColumns = [
@@ -183,10 +208,6 @@ const TaskBoard = ({
     <div className="monday-board-layout">
       <section className="monday-board" aria-label="Task board">
         <div className="board-toolbar">
-          <div className="board-toolbar-title">
-            <h2>{projects.find((project) => project._id === selectedProjectId)?.name || 'All boards'}</h2>
-            <span>{tasks.length} tasks</span>
-          </div>
           <div className="board-toolbar-actions">
             <label className="board-person-filter">
               <ContactRound size={15} />
@@ -253,10 +274,11 @@ const TaskBoard = ({
         <div className="board-groups">
           {groups.map(([groupTitle, groupTasks], groupIndex) => {
             const isCollapsed = Boolean(collapsedGroups[groupTitle]);
+            const color = colorOf(groupTitle, groupIndex);
             const columnCount = 3 + customColumns.length +
               ['assignees', 'status', 'priority', 'dueDate', 'timeSpent', 'key'].filter((key) => visibleCols[key]).length;
             return (
-              <section className={`board-group group-color-${GROUP_COLORS[groupIndex % GROUP_COLORS.length]}`} key={groupTitle}>
+              <section className="board-group" style={{ '--group-color': LABEL_HEX[color] }} key={groupTitle}>
                 <header className="board-group-header">
                   <button
                     type="button"
@@ -266,13 +288,25 @@ const TaskBoard = ({
                   >
                     {isCollapsed ? <ChevronRight size={17} /> : <ChevronDown size={17} />}
                   </button>
-                  <span className="group-color-marker" />
                   <h3>
                     {canManage && groupBy === 'groupTitle'
                       ? <button type="button" className="board-group-name" title="Rename group" onClick={() => renameGroup(groupTitle)}>{groupTitle}</button>
                       : groupBy === 'status' ? statusOf(groupTitle).label : groupTitle}
                   </h3>
-                  <span className="board-group-count">{groupTasks.length}</span>
+                  <span className="board-group-count">{groupTasks.length} {groupTasks.length === 1 ? 'task' : 'tasks'}</span>
+                  {canManage && groupBy === 'groupTitle' && (
+                    <GroupMenu
+                      title={groupTitle}
+                      color={color}
+                      isFirst={groupIndex === 0}
+                      isLast={groupIndex === groups.length - 1}
+                      isEmpty={groupTasks.length === 0}
+                      onRename={() => renameGroup(groupTitle)}
+                      onColor={(next) => void onSaveGroups(allGroups().map((group) => (group.title === groupTitle ? { ...group, color: next } : group)))}
+                      onMove={(step) => moveGroup(groupTitle, step)}
+                      onRemove={() => void onSaveGroups(allGroups().filter((group) => group.title !== groupTitle))}
+                    />
+                  )}
                   {canManage && (
                     <button type="button" className="group-add-button" onClick={() => startQuickCreate(groupTitle)}>
                       <Plus size={15} /> Add task
@@ -513,7 +547,7 @@ const TaskBoard = ({
                                   )}
                                 </td>
                               )}
-                              {visibleCols.priority && <td><select className={`board-priority priority-${(task.priority || 'Medium').toLowerCase()}`} aria-label={`Priority of ${task.title}`} value={task.priority || 'Medium'} disabled={!canManage} onChange={(event) => void onUpdateTask(task, { priority: event.target.value })}>{PRIORITY_OPTIONS.map((option) => <option key={option}>{option}</option>)}</select></td>}
+                              {visibleCols.priority && <td className="board-priority-cell"><select className={`board-priority priority-${(task.priority || 'Medium').toLowerCase()}`} aria-label={`Priority of ${task.title}`} value={task.priority || 'Medium'} disabled={!canManage} onChange={(event) => void onUpdateTask(task, { priority: event.target.value })}>{PRIORITY_OPTIONS.map((option) => <option key={option}>{option}</option>)}</select></td>}
                               {visibleCols.dueDate && <td><label className="board-date-cell"><CalendarDays size={14} /><input type="date" aria-label={`Due date for ${task.title}`} value={task.dueDate ? task.dueDate.slice(0, 10) : ''} disabled={!canEditTask(task)} onChange={(event) => void onUpdateTask(task, { dueDate: event.target.value || null })} /></label></td>}
                               {visibleCols.timeSpent && <td className="board-muted-cell">{((task.totalTimeSpentMinutes || 0) / 60).toFixed(1)}h</td>}
                               {visibleCols.key && <td className="board-task-key">{task.taskKey}</td>}
