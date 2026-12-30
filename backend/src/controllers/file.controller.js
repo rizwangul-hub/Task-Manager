@@ -53,10 +53,12 @@ export const fileController = {
   missing: async (req, res, next) => {
     try {
       await prepareStore();
-      const [wanted, stored] = await Promise.all([
+      const [mentioned, stored] = await Promise.all([
         Comment.distinct('importFiles.id'),
         StoredFile.distinct('importId')
       ]);
+      // Updates without files can add an empty value to the list
+      const wanted = mentioned.filter(isAssetId);
       const here = new Set(stored);
       const missing = wanted.filter((id) => !here.has(importId(id)));
       res.status(200).json({ status: 'success', data: { missing, total: wanted.length } });

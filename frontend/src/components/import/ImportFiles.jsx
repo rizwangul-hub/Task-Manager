@@ -71,7 +71,7 @@ export const ImportFiles = () => {
           {isSending && <progress value={sent.bytes} max={total || 1} aria-label="Sending files" />}
           <div className="import-actions">
             {found.files.length > 0 && (
-              <Button onClick={run} loading={busy} disabled={busy}>{`Bring ${files(found.files.length)}`}</Button>
+              <Button onClick={run} isLoading={busy} disabled={busy}>{`Bring ${files(found.files.length)}`}</Button>
             )}
             <span role="status">
               {isSending

@@ -11,6 +11,7 @@ router.use(authenticate);
 
 router.get('/columns', boardController.getColumns);
 router.post('/columns', managers, boardController.createColumn);
+router.patch('/columns/:id', managers, boardController.updateColumn);
 router.delete('/columns/:id', managers, boardController.deleteColumn);
 
 router.patch('/tasks/:id/field', boardController.setTaskField);

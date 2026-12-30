@@ -483,6 +483,39 @@ export const emailService = {
       return { subject, text, html };
     },
 
+    /** One email with every date that is coming up; contacts have no login, so theirs has no links. */
+    dateAlerts: ({ name, rows, appUrl }) => {
+      const when = (days) => (days === 0 ? 'today' : days === 1 ? 'tomorrow' : `in ${days} days`);
+      const clean = (value) => String(value || '').replace(/[\r\n]+/g, ' ');
+      const [first] = rows;
+      const subject = rows.length === 1
+        ? `[Reminder] ${clean(first.column)} ${when(first.daysLeft)}: ${clean(first.title)}`
+        : `[Reminder] ${rows.length} dates are coming up`;
+      const text = [
+        `Hello ${name || ''},`, '', 'These dates are coming up:', '',
+        ...rows.map((row) => `- ${clean(row.title)}: ${row.column}, ${row.date} (${when(row.daysLeft)})${row.board ? `, ${row.board}` : ''}${row.url ? ` ${row.url}` : ''}`),
+        ...(appUrl ? ['', appUrl] : [])
+      ].join('\n');
+      const cell = 'padding: 10px 8px; border-bottom: 1px solid #e2e8f0; text-align: left; vertical-align: top; font-size: 14px;';
+      const html = wrapInEmailLayout(
+        escapeHtml(subject),
+        `
+        <h2 style="margin-top: 4px; margin-bottom: 12px; font-size: 20px; color: #d97706;">Dates coming up</h2>
+        <p>Hello ${escapeHtml(name || '')},</p>
+        <table style="width: 100%; border-collapse: collapse;">
+          ${rows.map((row) => `<tr>
+            <td style="${cell}">${row.url ? `<a href="${row.url}">${escapeHtml(row.title)}</a>` : escapeHtml(row.title)}<br><span style="color: #64748b; font-size: 13px;">${escapeHtml(row.board)}</span></td>
+            <td style="${cell}">${escapeHtml(row.column)}</td>
+            <td style="${cell} color: ${row.daysLeft <= 7 ? '#dc2626' : '#0f172a'};">${escapeHtml(row.date)}<br><span style="font-size: 13px;">${when(row.daysLeft)}</span></td>
+          </tr>`).join('')}
+        </table>
+        <p>After a renewal, put the new date on the board and the reminders follow it.</p>
+        ${appUrl ? `<a href="${appUrl}" class="btn">Open Task Manager</a>` : ''}
+        `
+      );
+      return { subject, text, html };
+    },
+
     dueReminder: ({ taskTitle, taskKey, projectName, dueDate, isOverdue, actionUrl }) => {
       const prefix = isOverdue ? '[OVERDUE ALERT]' : '[DUE DATE REMINDER]';
       const subject = `${prefix} ${taskKey}: ${String(taskTitle || '').replace(/[\r\n]+/g, ' ')}`;

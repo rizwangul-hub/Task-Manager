@@ -90,7 +90,7 @@ export const ImportPage = () => {
               })}
             </ul>
             <div className="import-actions">
-              <Button onClick={run} loading={busy} disabled={busy || !selected.length}>
+              <Button onClick={run} isLoading={busy} disabled={busy || !selected.length}>
                 {`Import ${plural(selected.length, 'board')}`}
               </Button>
               <span>{plural(sum('items'), 'task')}, {plural(sum('updates'), 'update')}</span>

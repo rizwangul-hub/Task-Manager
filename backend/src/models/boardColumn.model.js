@@ -17,6 +17,8 @@ const boardColumnSchema = new mongoose.Schema(
     ],
     // Only for formula columns, such as "{Price} * {Quantity}"; worked out on screen
     formula: { type: String, trim: true, maxlength: 300, default: '' },
+    // Only for date columns: how many days before the date people are told, such as [30, 7, 0]
+    alertDays: { type: [Number], default: undefined },
     // null shows the column on every board.
     project: { type: mongoose.Schema.Types.ObjectId, ref: 'Project', default: null },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true }

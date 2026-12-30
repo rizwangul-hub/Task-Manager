@@ -30,7 +30,7 @@ test('private files are stored once and open only for people who can see the tas
   const names = { 11: 'Lease é "final".pdf', 12: 'page.html' };
   const stored = new Map();
   t.mock.method(Comment, 'findOne', (where) => chain(names[where['importFiles.id']] ? { importFiles: [{ id: where['importFiles.id'], name: names[where['importFiles.id']] }] } : null));
-  t.mock.method(Comment, 'distinct', async (field) => (field === 'task' ? [id()] : Object.keys(names)));
+  t.mock.method(Comment, 'distinct', async (field) => (field === 'task' ? [id()] : [null, ...Object.keys(names)]));
   t.mock.method(StoredFile, 'distinct', async () => [...stored.keys()]);
   t.mock.method(StoredFile, 'exists', async (where) => stored.get(where.importId) || null);
   t.mock.method(StoredFile, 'findOne', (where) => chain(stored.get(where.importId) || null));

@@ -61,6 +61,7 @@ const TaskBoard = ({
   onChangeSort,
   columns,
   onCreateColumn,
+  onSetColumnAlerts,
   onDeleteColumn,
   onSetField,
   onBulkUpdate,
@@ -510,6 +511,7 @@ const TaskBoard = ({
                     onToggle={onToggleColumn}
                     selectedProject={projects.find((project) => project._id === selectedProjectId)}
                     onCreate={onCreateColumn}
+                    onSetAlerts={onSetColumnAlerts}
                     onDelete={onDeleteColumn}
                   />
                 )}

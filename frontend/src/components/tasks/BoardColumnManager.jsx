@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
+import ColumnAlerts from './ColumnAlerts';
 import { isColumnShown } from '../../utils/boardColumns';
 import { formulaNames, formulaProblem } from '../../utils/formula';
 import { COLUMN_TYPES, LABEL_COLORS } from '../../utils/taskOptions';
 
-const BoardColumnManager = ({ columns, selectedProject, visibleCols, onToggle, onCreate, onDelete }) => {
+const BoardColumnManager = ({ columns, selectedProject, visibleCols, onToggle, onCreate, onSetAlerts, onDelete }) => {
   const [label, setLabel] = useState('');
   const [type, setType] = useState('Text');
   const [options, setOptions] = useState('');
@@ -43,6 +44,7 @@ const BoardColumnManager = ({ columns, selectedProject, visibleCols, onToggle, o
             <input type="checkbox" checked={isColumnShown(column.key, visibleCols)} onChange={() => onToggle(column.key)} />
             {column.label} <small>{column.type}</small>
           </label>
+          {column.type === 'Date' && <ColumnAlerts column={column} onSave={onSetAlerts} />}
           <button type="button" className="board-icon-button" aria-label={`Delete column ${column.label}`} onClick={() => onDelete(column)}><Trash2 size={13} /></button>
         </div>
       ))}

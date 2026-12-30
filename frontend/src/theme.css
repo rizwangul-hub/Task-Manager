@@ -458,3 +458,12 @@ tr:hover > td > .board-grip, .board-grip:focus-visible, .board-group-header:hove
 .import-files h2, .import-files p { margin: 0; }
 .import-files > progress { width: 100%; accent-color: var(--primary); }
 @media (max-width: 760px) { .import-boards li { grid-template-columns: 1fr 1fr; } .import-boards label { grid-column: 1 / 3; } }
+
+/* Alerts on date columns */
+.board-column-row { flex-wrap: wrap; gap: 2px; }
+.board-column-row > label:first-child { flex: 1; min-width: 0; }
+.column-alerts-toggle.is-on { color: var(--primary); }
+.column-alerts-toggle.is-on svg { fill: currentColor; }
+.column-alerts { order: 1; flex-basis: 100%; margin: 4px 0 8px; padding: 10px; border: 1px solid var(--border-light); border-radius: 6px; }
+.column-alerts p { margin: 0 0 6px; color: var(--text-muted); font-size: 13px; line-height: 1.4; }
+.column-alerts > div { display: flex; gap: 8px; margin-top: 8px; }

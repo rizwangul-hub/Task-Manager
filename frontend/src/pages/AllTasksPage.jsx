@@ -299,6 +299,18 @@ export const AllTasksPage = () => {
     }
   };
 
+  const handleSetColumnAlerts = async (column, alertDays) => {
+    try {
+      const res = await boardService.setColumnAlerts(column._id, alertDays);
+      setColumns((current) => current.map((item) => (item._id === column._id ? res.data.column : item)));
+      toast.success(alertDays.length ? `Alerts for ${column.label} are on.` : `Alerts for ${column.label} are off.`);
+      return true;
+    } catch (err) {
+      toast.error(err.message || 'Could not save the alerts.');
+      return false;
+    }
+  };
+
   const handleDeleteColumn = async (column) => {
     if (!window.confirm(`Delete the column "${column.label}"? Its values on every task will be permanently deleted.`)) return;
     try {
@@ -936,6 +948,7 @@ export const AllTasksPage = () => {
             onDeleteTask={handleDeleteTask}
             columns={columns.filter((column) => !column.project || column.project === projectFilter)}
             onCreateColumn={handleCreateColumn}
+            onSetColumnAlerts={handleSetColumnAlerts}
             onDeleteColumn={handleDeleteColumn}
             onSetField={handleSetField}
             onBulkUpdate={handleBulkUpdate}

@@ -9,6 +9,7 @@ import { taskAssignmentNotificationService } from './taskAssignmentNotification.
 import { taskAssignmentEmailService } from './taskAssignmentEmail.service.js';
 import { runOverdueAutomations } from './automation.service.js';
 import { runRepeatSchedules } from './repeat.service.js';
+import { runDateAlerts } from './dateAlert.service.js';
 import { formatDay, startOfDay } from '../utils/day.js';
 import { isAlertAllowed } from './alertPreferences.js';
 import { notificationService, taskUrl } from './notification.service.js';
@@ -357,6 +358,10 @@ export const schedulerService = {
       .catch((error) => logger.error('[REPEAT] Repeating tasks check failed:', error));
     void createRepeatingTasks();
 
+    const sendDateAlerts = () => runDateAlerts()
+      .catch((error) => logger.error('[DATE_ALERT] Date alerts check failed:', error));
+    void sendDateAlerts();
+
     cronTask = cron.schedule(
       cronExpr,
       async () => {
@@ -364,6 +369,7 @@ export const schedulerService = {
         await schedulerService.processOutboxRetries();
         await runOverdueAutomations().catch((error) => logger.error('[AUTOMATION] Overdue check failed:', error));
         await createRepeatingTasks();
+        await sendDateAlerts();
       },
       {
         timezone: env.SCHEDULER.timezone || 'UTC'

@@ -3,6 +3,7 @@ import apiClient from './api';
 export const boardService = {
   getColumns: () => apiClient.get('/board/columns'),
   createColumn: (column) => apiClient.post('/board/columns', column),
+  setColumnAlerts: (id, alertDays) => apiClient.patch(`/board/columns/${id}`, { alertDays }),
   deleteColumn: (id) => apiClient.delete(`/board/columns/${id}`),
   setField: (taskId, key, value) => apiClient.patch(`/board/tasks/${taskId}/field`, { key, value }),
   bulkUpdate: (ids, changes) => apiClient.post('/board/tasks/bulk', { ids, changes }),

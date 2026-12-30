@@ -170,6 +170,22 @@ export const boardController = {
     res.status(201).json({ status: 'success', data: { column } });
   }),
 
+  /** Change when people are told about the dates of a date column. */
+  updateColumn: wrap(async (req, res) => {
+    const alertDays = req.body?.alertDays;
+    if (!Array.isArray(alertDays) || alertDays.length > 6 ||
+      !alertDays.every((days) => Number.isInteger(days) && days >= 0 && days <= 365)) {
+      throw new AppError('Choose up to 6 alerts, from 0 to 365 days before the date.', 400);
+    }
+    const column = await BoardColumn.findOneAndUpdate(
+      { _id: requireId(req.params.id, 'column'), type: 'Date' },
+      { $set: { alertDays: [...new Set(alertDays)].sort((a, b) => b - a) } },
+      { new: true }
+    ).lean();
+    if (!column) throw new AppError('Date column not found.', 404);
+    res.status(200).json({ status: 'success', data: { column } });
+  }),
+
   deleteColumn: wrap(async (req, res) => {
     const column = await BoardColumn.findByIdAndDelete(requireId(req.params.id, 'column'));
     if (!column) throw new AppError('Column not found.', 404);
