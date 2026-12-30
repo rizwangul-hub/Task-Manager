@@ -605,7 +605,7 @@ export const taskController = {
 
       if (assignedContact) {
         console.info(`[TASK_ASSIGNMENT] Queuing WhatsApp notification for contact ${assignedContact.fullName}.`);
-        await notifyAssignedContact(populated, assignedContact);
+        await notifyAssignedContact(populated, assignedContact, req.user);
       }
       if (!parent) await runAutomations('task_created', task, { actorId: req.user._id });
 
@@ -946,7 +946,7 @@ export const taskController = {
 
       if (contactAssignmentChanged && populated.assignedContact) {
         console.info(`[TASK_ASSIGNMENT] Queuing WhatsApp notification for contact ${populated.assignedContact.fullName}.`);
-        await notifyAssignedContact(populated, populated.assignedContact);
+        await notifyAssignedContact(populated, populated.assignedContact, req.user);
       }
 
       // Dispatch relevant notification triggers

@@ -8,6 +8,7 @@ import { Contact } from '../src/models/contact.model.js';
 import { Project } from '../src/models/project.model.js';
 import { RepeatSchedule } from '../src/models/repeatSchedule.model.js';
 import { Task } from '../src/models/task.model.js';
+import { User } from '../src/models/user.model.js';
 import { TaskEvent } from '../src/models/taskEvent.model.js';
 import {
   DEFAULT_STATUSES, TaskStatus, getTaskStatuses, isKnownStatus, loadTaskStatuses, statusKeysIn, statusLabel
@@ -237,6 +238,7 @@ const reminderCheck = (t, tasks, failFor = []) => {
   const updates = [];
   const queries = [];
   t.mock.method(Task, 'find', (query) => { queries.push(query); return chain(query.overdueAlertSent ? tasks : []); });
+  t.mock.method(User, 'find', () => chain([]));
   t.mock.method(Task, 'updateOne', async (filter, update) => { updates.push({ filter, update }); });
   t.mock.method(emailService, 'sendEmail', async (message) => {
     if (failFor.includes(message.to)) return { success: false, reason: 'refused' };

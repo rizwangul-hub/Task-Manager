@@ -4,7 +4,7 @@ import PageContainer from '../components/layout/PageContainer';
 import FormField from '../components/ui/FormField';
 import Button from '../components/ui/Button';
 import StatusBadge from '../components/ui/StatusBadge';
-import { notificationService } from '../services/notificationService';
+import AlertPreferences from '../components/settings/AlertPreferences';
 import { whatsappService } from '../services/whatsappService';
 import { userService } from '../services/userService';
 import { useAuth } from '../hooks/useAuth';
@@ -15,7 +15,6 @@ import {
   Save,
   Server,
   Bell,
-  Mail,
   User as UserIcon,
   Phone,
   RefreshCw,
@@ -35,7 +34,7 @@ const SETTINGS_TABS = [
   { id: 'whatsapp', label: 'WhatsApp & QR Pairing', icon: Phone },
   { id: 'groups', label: 'Monitored Groups', icon: Users },
   { id: 'ai', label: 'Gemini AI Intelligence', icon: Sparkles },
-  { id: 'notifications', label: 'Notification Preferences', icon: Bell },
+  { id: 'notifications', label: 'My alerts', icon: Bell },
   { id: 'general', label: 'Workspace & Infrastructure', icon: Settings }
 ];
 
@@ -44,7 +43,7 @@ export const SettingsPage = () => {
   const { user, checkSession, isAdmin } = useAuth();
   const { toast } = useToast();
 
-  const [activeSettingsTab, setActiveSettingsTab] = useState('whatsapp');
+  const [activeSettingsTab, setActiveSettingsTab] = useState(() => new URLSearchParams(window.location.search).get('tab') || 'whatsapp');
 
   const [companyName, setCompanyName] = useState('PixxTechnologiees');
   const [workspaceDomain, setWorkspaceDomain] = useState('internal.pixxtechnologiees.com');
@@ -217,40 +216,6 @@ export const SettingsPage = () => {
     }
   }, [user]);
 
-  // Notification Preferences State
-  const [loadingPrefs, setLoadingPrefs] = useState(true);
-  const [savingPrefs, setSavingPrefs] = useState(false);
-  const [emailChannel, setEmailChannel] = useState({ configured: false, statusMessage: '' });
-  const [prefs, setPrefs] = useState({
-    emailNotifications: true,
-    taskAssigned: true,
-    taskStatusChanged: true,
-    taskDueDate: true,
-    taskComments: true,
-    overdueReminders: true
-  });
-
-  const fetchPrefs = useCallback(async () => {
-    setLoadingPrefs(true);
-    try {
-      const res = await notificationService.getPreferences();
-      if (res.data?.preferences) {
-        setPrefs(res.data.preferences);
-      }
-      if (res.data?.emailChannel) {
-        setEmailChannel(res.data.emailChannel);
-      }
-    } catch {
-      // Keep defaults
-    } finally {
-      setLoadingPrefs(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    fetchPrefs();
-  }, [fetchPrefs]);
-
   const fetchWhatsAppDiagnostics = useCallback(async () => {
     try {
       const response = await whatsappService.getDiagnostics();
@@ -280,26 +245,6 @@ export const SettingsPage = () => {
   const handleGeneralSave = (e) => {
     e.preventDefault();
     toast.success('Workspace preferences saved locally for this session.');
-  };
-
-  const handlePrefToggle = (field) => {
-    setPrefs((prev) => ({ ...prev, [field]: !prev[field] }));
-  };
-
-  const handleSavePreferences = async (e) => {
-    e.preventDefault();
-    setSavingPrefs(true);
-    try {
-      const res = await notificationService.updatePreferences(prefs);
-      if (res.data?.preferences) {
-        setPrefs(res.data.preferences);
-      }
-      toast.success('Notification preferences saved.');
-    } catch (err) {
-      toast.error(err.message || 'Failed to save notification preferences.');
-    } finally {
-      setSavingPrefs(false);
-    }
   };
 
   const handleSaveProfileWhatsApp = async (e) => {
@@ -985,139 +930,7 @@ export const SettingsPage = () => {
 
       {/* Tab 4: Notification Preferences */}
       {activeSettingsTab === 'notifications' && (
-        <div className="settings-page-grid">
-          <div className="settings-card">
-            <div className="card-header">
-              <div className="card-header-title">
-                <Bell size={18} className="card-title-icon" />
-                <h3>Notification &amp; Alert Preferences</h3>
-              </div>
-              <span className="card-tag">Notifications</span>
-            </div>
-
-            <form onSubmit={handleSavePreferences} className="settings-form">
-              {/* SMTP Status banner */}
-              <div
-                className={`smtp-status-banner ${emailChannel.configured ? 'is-active' : 'is-dormant'}`}
-                style={{ marginBottom: '1.25rem' }}
-              >
-                <Mail size={16} />
-                <div className="smtp-banner-text">
-                  <strong>Email Delivery Channel: </strong>
-                  <span>
-                    {emailChannel.configured
-                      ? 'SMTP active. Transactional task alerts are delivered to your registered email.'
-                      : 'SMTP credentials unconfigured on server. In-app alerts active; email notifications dormant.'}
-                  </span>
-                </div>
-              </div>
-
-              <div className="prefs-toggle-list" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '1rem', marginBottom: '1.5rem' }}>
-                <label className="pref-toggle-item">
-                  <input
-                    type="checkbox"
-                    checked={prefs.emailNotifications}
-                    onChange={() => handlePrefToggle('emailNotifications')}
-                    className="pref-checkbox"
-                  />
-                  <div className="pref-label-group">
-                    <span className="pref-title">Email Notifications Master Switch</span>
-                    <span className="pref-desc">
-                      Receive operational alerts at your registered address.
-                    </span>
-                  </div>
-                </label>
-
-                <label className="pref-toggle-item">
-                  <input
-                    type="checkbox"
-                    checked={prefs.taskAssigned}
-                    onChange={() => handlePrefToggle('taskAssigned')}
-                    className="pref-checkbox"
-                  />
-                  <div className="pref-label-group">
-                    <span className="pref-title">Task Assignments</span>
-                    <span className="pref-desc">
-                      Notify when tasks are assigned or delegated to you.
-                    </span>
-                  </div>
-                </label>
-
-                <label className="pref-toggle-item">
-                  <input
-                    type="checkbox"
-                    checked={prefs.taskStatusChanged}
-                    onChange={() => handlePrefToggle('taskStatusChanged')}
-                    className="pref-checkbox"
-                  />
-                  <div className="pref-label-group">
-                    <span className="pref-title">Status Transitions</span>
-                    <span className="pref-desc">
-                      Notify when deliverables move to Review, Done, or Blocked.
-                    </span>
-                  </div>
-                </label>
-
-                <label className="pref-toggle-item">
-                  <input
-                    type="checkbox"
-                    checked={prefs.taskDueDate}
-                    onChange={() => handlePrefToggle('taskDueDate')}
-                    className="pref-checkbox"
-                  />
-                  <div className="pref-label-group">
-                    <span className="pref-title">Deadline Adjustments</span>
-                    <span className="pref-desc">
-                      Notify when a due date or milestone is rescheduled.
-                    </span>
-                  </div>
-                </label>
-
-                <label className="pref-toggle-item">
-                  <input
-                    type="checkbox"
-                    checked={prefs.taskComments}
-                    onChange={() => handlePrefToggle('taskComments')}
-                    className="pref-checkbox"
-                  />
-                  <div className="pref-label-group">
-                    <span className="pref-title">Discussion &amp; Comments</span>
-                    <span className="pref-desc">
-                      Notify when comments or notes are added to your tasks.
-                    </span>
-                  </div>
-                </label>
-
-                <label className="pref-toggle-item">
-                  <input
-                    type="checkbox"
-                    checked={prefs.overdueReminders}
-                    onChange={() => handlePrefToggle('overdueReminders')}
-                    className="pref-checkbox"
-                  />
-                  <div className="pref-label-group">
-                    <span className="pref-title">Overdue &amp; Upcoming Reminders</span>
-                    <span className="pref-desc">
-                      Scheduled warnings 24h before due dates.
-                    </span>
-                  </div>
-                </label>
-              </div>
-
-              <div className="form-actions">
-                <Button
-                  type="submit"
-                  variant="primary"
-                  icon={Save}
-                  isLoading={savingPrefs}
-                  disabled={loadingPrefs}
-                >
-                  Save Notification Preferences
-                </Button>
-              </div>
-            </form>
-          </div>
-        </div>
+        <AlertPreferences />
       )}
 
       {/* Tab 5: Workspace & Infrastructure */}

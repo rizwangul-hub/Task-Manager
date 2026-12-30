@@ -21,7 +21,8 @@ export const LoginPage = () => {
   const [isDbOffline, setIsDbOffline] = useState(false);
 
   // If already authenticated, redirect to target or home
-  const from = location.state?.from?.pathname || '/';
+  const target = location.state?.from;
+  const from = target ? `${target.pathname}${target.search || ''}` : '/';
   if (isAuthenticated) {
     return <Navigate to={from} replace />;
   }

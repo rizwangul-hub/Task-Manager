@@ -174,6 +174,24 @@ export const sendTaskNotificationEmail = async ({ to, subject, htmlContent, text
   }
 };
 
+const taskAlert = ({ subject, heading, line, quote, taskKey, actionUrl }) => {
+  const cleanSubject = subject.replace(/[\r\n]+/g, ' ');
+  return {
+    subject: cleanSubject,
+    text: [line, ...(quote ? [`"${quote}"`] : []), `Task: ${taskKey}`, ...(actionUrl ? [`Open task: ${actionUrl}`] : [])].join('\n\n'),
+    html: wrapInEmailLayout(
+      escapeHtml(cleanSubject),
+      `
+        <span class="task-badge">${escapeHtml(taskKey)}</span>
+        <h2 style="margin-top: 4px; margin-bottom: 12px; font-size: 20px;">${escapeHtml(heading)}</h2>
+        <p>${escapeHtml(line)}</p>
+        ${quote ? `<blockquote style="margin: 16px 0; padding: 12px 16px; background: #f8fafc; border-left: 3px solid #94a3b8; color: #334155; white-space: pre-line;">${escapeHtml(quote)}</blockquote>` : ''}
+        ${actionUrl ? `<a href="${escapeHtml(actionUrl)}" class="btn">Open task</a>` : ''}
+        `
+    )
+  };
+};
+
 export const emailService = {
   /**
    * Check if email transport is ready
@@ -380,41 +398,40 @@ export const emailService = {
       return { subject, text, html };
     },
 
-    statusChanged: ({ taskTitle, taskKey, projectName, changerName, previousStatus, newStatus, actionUrl }) => {
-      const subject = `[Status Update] ${taskKey}: Moved to ${newStatus}`;
-      const text = `${changerName} changed status of task ${taskKey}: "${taskTitle}" (${projectName}) from "${previousStatus}" to "${newStatus}". View task: ${actionUrl}`;
-      const html = wrapInEmailLayout(
-        subject,
-        `
-        <span class="task-badge">${taskKey}</span>
-        <h2 style="margin-top: 4px; margin-bottom: 12px; font-size: 20px;">Task Status Updated</h2>
-        <p><strong>${changerName}</strong> updated the status on <strong>${taskKey}: ${taskTitle}</strong> in project <em>${projectName}</em>.</p>
-        <p style="font-size: 15px;">
-          Status transitioned from <strong>${previousStatus}</strong> &rarr; <strong style="color: #2563eb;">${newStatus}</strong>.
-        </p>
-        <a href="${actionUrl}" class="btn">Open Task</a>
-        `
-      );
-      return { subject, text, html };
-    },
+    statusChanged: ({ taskTitle, taskKey, projectName, changerName, previousStatus, newStatus, actionUrl }) => taskAlert({
+      subject: `[Status Update] ${taskKey}: Moved to ${newStatus}`,
+      heading: 'Task status changed',
+      line: `${changerName} moved "${taskTitle}" (${projectName}) from "${previousStatus}" to "${newStatus}".`,
+      taskKey,
+      actionUrl
+    }),
 
-    commentAdded: ({ taskTitle, taskKey, commenterName, commentSnippet, actionUrl }) => {
-      const subject = `[New Comment] on ${taskKey}: ${taskTitle}`;
-      const text = `${commenterName} left a comment on ${taskKey}: "${commentSnippet}". View discussion: ${actionUrl}`;
-      const html = wrapInEmailLayout(
-        subject,
-        `
-        <span class="task-badge">${taskKey}</span>
-        <h2 style="margin-top: 4px; margin-bottom: 12px; font-size: 20px;">New Discussion Comment</h2>
-        <p><strong>${commenterName}</strong> commented on <strong>${taskKey}: ${taskTitle}</strong>:</p>
-        <blockquote style="margin: 16px 0; padding: 12px 16px; background: #f8fafc; border-left: 3px solid #94a3b8; font-style: italic; color: #334155;">
-          "${commentSnippet}"
-        </blockquote>
-        <a href="${actionUrl}" class="btn">Join Discussion</a>
-        `
-      );
-      return { subject, text, html };
-    },
+    dueDateChanged: ({ taskTitle, taskKey, changerName, dueDate, actionUrl }) => taskAlert({
+      subject: `[Due Date] ${taskKey}: ${taskTitle}`,
+      heading: 'Due date changed',
+      line: `${changerName} ${dueDate ? `moved the due date of "${taskTitle}" to ${dueDate}` : `removed the due date of "${taskTitle}"`}.`,
+      taskKey,
+      actionUrl
+    }),
+
+    commentAdded: ({ taskTitle, taskKey, commenterName, commentSnippet, actionUrl }) => taskAlert({
+      subject: `[New Comment] ${taskKey}: ${taskTitle}`,
+      heading: 'New comment',
+      line: `${commenterName} commented on "${taskTitle}":`,
+      quote: commentSnippet,
+      taskKey,
+      actionUrl
+    }),
+
+    /** Contacts have no login, so without actionUrl the email carries no link. */
+    mentioned: ({ taskTitle, taskKey, commenterName, commentSnippet, actionUrl }) => taskAlert({
+      subject: `[Mention] ${commenterName} mentioned you on ${taskKey}`,
+      heading: 'You were mentioned',
+      line: `${commenterName} mentioned you on "${taskTitle}":`,
+      quote: commentSnippet,
+      taskKey,
+      actionUrl
+    }),
 
     contactDueReminder: ({ contactName, taskTitle, taskKey, projectName, dueDate, isOverdue }) => {
       const title = String(taskTitle || '').replace(/[\r\n]+/g, ' ');

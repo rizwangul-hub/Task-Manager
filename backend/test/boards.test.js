@@ -80,6 +80,7 @@ test('automation rules are validated', () => {
 });
 
 const automationSetup = (t, rules, taskFields = {}) => {
+  t.mock.method(User, 'findOne', () => chain(null));
   Object.defineProperty(mongoose.connection, 'readyState', { value: 1, configurable: true });
   t.after(() => { delete mongoose.connection.readyState; });
   const log = { emails: [], assigned: [], ruleUpdates: [], created: [], childUpdates: [], saves: 0 };

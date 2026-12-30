@@ -377,6 +377,16 @@ export const AllTasksPage = () => {
     };
   }, [projectFilter]);
 
+  // Alerts and emails link straight to a task
+  const linkedTaskId = searchParams.get('task');
+  const linkedTab = searchParams.get('tab') === 'comments' ? 'comments' : 'overview';
+  const shownTaskId = linkedTaskId || detailsTaskId;
+  const closeDetails = () => {
+    setIsDetailsOpen(false);
+    setDetailsTaskId(null);
+    if (linkedTaskId) setSearchParams(projectFilter ? { board: projectFilter } : {}, { replace: true });
+  };
+
   // Clear all filters
   const handleClearFilters = () => {
     setSearch('');
@@ -977,13 +987,10 @@ export const AllTasksPage = () => {
 
       {/* Task Details Modal */}
       <TaskDetailsModal
-        isOpen={isDetailsOpen}
-        taskId={detailsTaskId}
-        initialTab={detailsInitialTab}
-        onClose={() => {
-          setIsDetailsOpen(false);
-          setDetailsTaskId(null);
-        }}
+        isOpen={Boolean(linkedTaskId) || isDetailsOpen}
+        taskId={shownTaskId}
+        initialTab={linkedTaskId ? linkedTab : detailsInitialTab}
+        onClose={closeDetails}
         onTaskUpdated={fetchTasks}
         onTaskDeleted={(deletedId) => {
           setTasks((prev) => prev.filter((t) => t._id !== deletedId));

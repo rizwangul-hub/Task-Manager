@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { NotificationContext } from './notificationContextDef';
 import { notificationService } from '../services/notificationService';
 import { socketService } from '../services/socket';
@@ -12,6 +12,7 @@ export const NotificationProvider = ({ children }) => {
   const [unreadCount, setUnreadCount] = useState(0);
   const [recentNotifications, setRecentNotifications] = useState([]);
   const [loading, setLoading] = useState(false);
+  const filterRef = useRef('all');
 
   const fetchUnreadCount = useCallback(async () => {
     if (!user?._id) return;
@@ -23,11 +24,17 @@ export const NotificationProvider = ({ children }) => {
     }
   }, [user?._id]);
 
-  const fetchRecentNotifications = useCallback(async () => {
+  const fetchRecentNotifications = useCallback(async (filter = 'all') => {
     if (!user) return;
+    filterRef.current = filter;
     setLoading(true);
     try {
-      const res = await notificationService.getNotifications({ limit: 5 });
+      const res = await notificationService.getNotifications({
+        limit: 20,
+        unread: filter === 'unread' ? 'true' : undefined,
+        mentions: filter === 'mentions' ? 'true' : undefined
+      });
+      if (filterRef.current !== filter) return; // another tab was chosen meanwhile
       setRecentNotifications(res.data.notifications || []);
       setUnreadCount(res.data.unreadCount || 0);
     } catch {
@@ -68,7 +75,6 @@ export const NotificationProvider = ({ children }) => {
         setUnreadCount((prev) => Math.max(0, prev - 1));
       }
       setRecentNotifications((prev) => prev.filter((n) => n._id !== id));
-      toast.success('Notification removed.');
     } catch (err) {
       toast.error(err.message || 'Failed to remove notification.');
     }
@@ -88,7 +94,9 @@ export const NotificationProvider = ({ children }) => {
 
     const handleNewNotification = (notif) => {
       setUnreadCount((prev) => prev + 1);
-      setRecentNotifications((prev) => [notif, ...prev.slice(0, 4)]);
+      if (filterRef.current !== 'mentions' || notif.type === 'TASK_MENTION') {
+        setRecentNotifications((prev) => [notif, ...prev.slice(0, 19)]);
+      }
       toast.info(notif.title);
     };
 

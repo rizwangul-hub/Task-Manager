@@ -92,7 +92,17 @@ const userSchema = new mongoose.Schema(
       taskStatusChanged: { type: Boolean, default: true },
       taskDueDate: { type: Boolean, default: true },
       taskComments: { type: Boolean, default: true },
-      overdueReminders: { type: Boolean, default: true }
+      mentions: { type: Boolean, default: true },
+      overdueReminders: { type: Boolean, default: true },
+      // No defaults here: unset means the standard choice, see alertPreferences.js
+      email: {
+        taskAssigned: Boolean,
+        taskStatusChanged: Boolean,
+        taskDueDate: Boolean,
+        taskComments: Boolean,
+        mentions: Boolean,
+        overdueReminders: Boolean
+      }
     }
   },
   {

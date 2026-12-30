@@ -16,46 +16,29 @@ import { env } from '../config/env.js';
 import { logger } from '../utils/logger.js';
 import { TASK_STATUSES } from '../models/task.model.js';
 import { statusLabel } from '../models/taskStatus.model.js';
+import { Contact } from '../models/contact.model.js';
+import { formatDay } from '../utils/day.js';
+import { findMentions } from '../utils/mentions.js';
+import { isAlertAllowed } from './alertPreferences.js';
 
-/**
- * Check if recipient's preferences allow this notification type
- */
-const isNotificationAllowedByPreferences = (user, type, channel = 'in_app') => {
-  const prefs = user.notificationPreferences || {};
+const idOf = (value) => (value?._id || value)?.toString() || '';
+export const taskUrl = (task, tab) => `${env.FRONTEND_URL}/all-tasks?task=${idOf(task)}${tab ? `&tab=${tab}` : ''}`;
 
-  if (channel === 'email') {
-    if (prefs.emailNotifications === false) return false;
-    const allowedEmailTypes = [
-      NOTIFICATION_TYPES.TASK_ASSIGNED,
-      NOTIFICATION_TYPES.TASK_OVERDUE,
-      NOTIFICATION_TYPES.TASK_UPCOMING_DUE,
-      NOTIFICATION_TYPES.DEADLINE_NEAR
-    ];
-    if (!allowedEmailTypes.includes(type)) {
-      return false;
+/** Logins that follow a task: its assignees, and the login with the same email as the assigned contact. */
+const responsibleUsers = async (task) => {
+  const ids = new Set((task.assignees || []).map(idOf));
+  if (task.assignedContact) {
+    try {
+      const contact = task.assignedContact.fullName
+        ? task.assignedContact
+        : await Contact.findById(task.assignedContact).select('email').lean();
+      const user = contact?.email && await User.findOne({ email: contact.email.trim().toLowerCase() }).select('_id').lean();
+      if (user) ids.add(idOf(user));
+    } catch (error) {
+      logger.error('Could not find the login of the assigned contact:', error);
     }
   }
-
-  switch (type) {
-    case NOTIFICATION_TYPES.TASK_ASSIGNED:
-    case NOTIFICATION_TYPES.TASK_UNASSIGNED:
-      return prefs.taskAssigned !== false;
-    case NOTIFICATION_TYPES.TASK_STATUS_CHANGED:
-      return prefs.taskStatusChanged !== false;
-    case NOTIFICATION_TYPES.TASK_DUE_DATE_CHANGED:
-      return prefs.taskDueDate !== false;
-    case NOTIFICATION_TYPES.TASK_COMMENT_ADDED:
-      return prefs.taskComments !== false;
-    case NOTIFICATION_TYPES.TASK_OVERDUE:
-    case NOTIFICATION_TYPES.TASK_UPCOMING_DUE:
-    case NOTIFICATION_TYPES.DEADLINE_NEAR:
-      return prefs.overdueReminders !== false;
-    case NOTIFICATION_TYPES.PROJECT_MEMBER_ADDED:
-    case NOTIFICATION_TYPES.PROJECT_MEMBER_REMOVED:
-    case NOTIFICATION_TYPES.SYSTEM_NOTICE:
-    default:
-      return true; // Essential notices are allowed
-  }
+  return ids;
 };
 
 const deliverEmail = (outboxEntry, notificationId) => {
@@ -147,10 +130,10 @@ export const notificationService = {
         : NOTIFICATION_CHANNELS.BOTH;
       const wantsInApp = requestedChannel !== NOTIFICATION_CHANNELS.EMAIL;
       const wantsEmail = requestedChannel !== NOTIFICATION_CHANNELS.IN_APP;
-      const allowInApp = wantsInApp && isNotificationAllowedByPreferences(recipient, type, 'in_app');
+      const allowInApp = wantsInApp && isAlertAllowed(recipient, type);
       const shouldSendEmail =
         wantsEmail &&
-        isNotificationAllowedByPreferences(recipient, type, 'email') &&
+        isAlertAllowed(recipient, type, 'email') &&
         Boolean(recipient.email && emailTemplate);
 
       if (!allowInApp && !shouldSendEmail) return null;
@@ -235,7 +218,7 @@ export const notificationService = {
   notifyTaskAssigned: async (task, assigner, newAssigneeIds = []) => {
     if (!task || !newAssigneeIds.length) return;
 
-    const actionUrl = `${env.FRONTEND_URL}/all-tasks`;
+    const actionUrl = taskUrl(task);
     const projectName = task.project?.name || 'Project';
     const recipientsToNotify = newAssigneeIds.filter(
       (assigneeId) => assigneeId.toString() !== assigner?._id?.toString()
@@ -254,7 +237,7 @@ export const notificationService = {
         projectName,
         groupName: task.groupTitle || task.groupName || '',
         assignerName: assigner?.name || 'A team manager',
-        dueDate: task.dueDate ? new Date(task.dueDate).toLocaleDateString() : 'None',
+        dueDate: task.dueDate ? formatDay(task.dueDate) : 'None',
         priority: task.priority,
         actionUrl
       });
@@ -262,12 +245,12 @@ export const notificationService = {
       await notificationService.dispatch({
         recipientId: assigneeId,
         type: NOTIFICATION_TYPES.TASK_ASSIGNED,
-        title: `Assigned to task: ${task.taskKey}`,
-        message: `${assigner?.name || 'Manager'} assigned you to "${task.title}" in ${projectName}.`,
+        title: `${assigner?.name || 'A manager'} assigned you a task`,
+        message: task.title,
         taskId: task._id,
         projectId: task.project?._id || task.project,
         dedupKey,
-        metadata: { assignerId: assigner?._id },
+        metadata: { assignerId: assigner?._id, actorName: assigner?.name },
         emailTemplate,
         // The assigned contact is emailed separately; do not email the same person twice.
         channel: contactEmail && emailOf(assigneeId) === contactEmail
@@ -277,6 +260,28 @@ export const notificationService = {
     }
 
 
+  },
+
+  /** Bell for an assigned contact who also has a login. Their email is sent by the contact email service. */
+  notifyContactLogin: async (task, contact, actor) => {
+    if (!contact?.email) return;
+    try {
+      const user = await User.findOne({ email: contact.email.trim().toLowerCase() }).select('_id').lean();
+      if (!user || idOf(user) === idOf(actor) || (task.assignees || []).some((assignee) => idOf(assignee) === idOf(user))) return;
+      await notificationService.dispatch({
+        recipientId: user._id,
+        type: NOTIFICATION_TYPES.TASK_ASSIGNED,
+        title: actor?.name ? `${actor.name} assigned you a task` : 'You have a new task',
+        message: task.title,
+        taskId: task._id,
+        projectId: task.project?._id || task.project,
+        dedupKey: `contact-assign-${task._id}-${task.contactAssignmentId || Date.now()}-${user._id}`,
+        metadata: { actorName: actor?.name },
+        channel: NOTIFICATION_CHANNELS.IN_APP
+      });
+    } catch (error) {
+      logger.error('Could not send the bell alert for an assigned contact:', error);
+    }
   },
 
   /**
@@ -292,8 +297,9 @@ export const notificationService = {
       await notificationService.dispatch({
         recipientId: removedId,
         type: NOTIFICATION_TYPES.TASK_UNASSIGNED,
-        title: `Removed from task: ${task.taskKey}`,
-        message: `You were unassigned from "${task.title}".`,
+        title: `${assigner?.name || 'A manager'} removed you from a task`,
+        message: task.title,
+        metadata: { actorName: assigner?.name },
         taskId: task._id,
         projectId: task.project?._id || task.project,
         dedupKey
@@ -307,30 +313,13 @@ export const notificationService = {
   notifyTaskStatusChanged: async (task, actor, previousStatus, newStatus) => {
     if (!task || previousStatus === newStatus) return;
 
-    const recipients = new Set();
+    const recipients = await responsibleUsers(task);
+    recipients.add(idOf(task.creator));
+    if ([TASK_STATUSES.DONE, TASK_STATUSES.IN_REVIEW].includes(newStatus)) recipients.add(idOf(task.project?.manager));
+    recipients.delete(idOf(actor));
+    recipients.delete('');
 
-    // Include task creator if not actor
-    if (task.creator && task.creator.toString() !== actor?._id?.toString()) {
-      recipients.add(task.creator.toString());
-    }
-
-    if (
-      [TASK_STATUSES.DONE, TASK_STATUSES.IN_REVIEW].includes(newStatus) &&
-      task.project?.manager &&
-      task.project.manager.toString() !== actor?._id?.toString()
-    ) {
-      recipients.add(task.project.manager.toString());
-    }
-
-    // Include assignees if not actor
-    (task.assignees || []).forEach((a) => {
-      const id = a._id ? a._id.toString() : a.toString();
-      if (id !== actor?._id?.toString()) {
-        recipients.add(id);
-      }
-    });
-
-    const actionUrl = `${env.FRONTEND_URL}/all-tasks`;
+    const actionUrl = taskUrl(task);
     const projectName = task.project?.name || 'Project';
 
     for (const recipientId of recipients) {
@@ -348,12 +337,12 @@ export const notificationService = {
       await notificationService.dispatch({
         recipientId,
         type: NOTIFICATION_TYPES.TASK_STATUS_CHANGED,
-        title: `Task status updated: ${task.taskKey}`,
-        message: `"${task.title}" was moved to ${statusLabel(newStatus)} by ${actor?.name || 'a teammate'}.`,
+        title: `${actor?.name || 'A teammate'} moved a task to ${statusLabel(newStatus)}`,
+        message: task.title,
         taskId: task._id,
         projectId: task.project?._id || task.project,
         dedupKey,
-        metadata: { previousStatus, newStatus },
+        metadata: { previousStatus, newStatus, actorName: actor?.name },
         emailTemplate
       });
     }
@@ -363,71 +352,90 @@ export const notificationService = {
    * Trigger: Task Due Date Changed
    */
   notifyTaskDueDateChanged: async (task, actor, newDueDate) => {
-    if (!task || !newDueDate) return;
+    if (!task) return;
+    const dueDate = newDueDate ? formatDay(newDueDate) : null;
+    const recipients = await responsibleUsers(task);
+    recipients.delete(idOf(actor));
 
-    (task.assignees || []).forEach(async (a) => {
-      const recipientId = a._id ? a._id.toString() : a.toString();
-      if (recipientId === actor?._id?.toString()) return;
-
-      const formatted = new Date(newDueDate).toLocaleDateString();
+    for (const recipientId of recipients) {
       await notificationService.dispatch({
         recipientId,
         type: NOTIFICATION_TYPES.TASK_DUE_DATE_CHANGED,
-        title: `Due date changed: ${task.taskKey}`,
-        message: `The deadline for "${task.title}" was adjusted to ${formatted}.`,
+        title: dueDate ? `${actor?.name || 'A teammate'} moved a due date to ${dueDate}` : `${actor?.name || 'A teammate'} removed a due date`,
+        message: task.title,
         taskId: task._id,
         projectId: task.project?._id || task.project,
-        dedupKey: `due-${task._id}-${formatted}-${recipientId}`
+        dedupKey: `due-${task._id}-${Date.now()}-${recipientId}`,
+        metadata: { actorName: actor?.name },
+        emailTemplate: emailService.templates.dueDateChanged({
+          taskTitle: task.title, taskKey: task.taskKey, changerName: actor?.name || 'A teammate', dueDate, actionUrl: taskUrl(task)
+        })
       });
-    });
+    }
   },
 
   /**
-   * Trigger: Comment Added
+   * Trigger: Comment Added. People named with @ get a mention, the rest of the task a comment alert.
+   * Returns who was named and whether they could be told.
    */
   notifyTaskComment: async (task, commenter, commentContent) => {
-    if (!task || !commentContent) return;
+    if (!task || !commentContent) return [];
+    const commenterId = idOf(commenter);
+    const commenterName = commenter?.name || 'A teammate';
+    const snippet = commentContent.trim().substring(0, 500);
 
-    const recipients = new Set();
-    const commenterId = commenter?._id?.toString();
-
-    // Include creator
-    if (task.creator && task.creator.toString() !== commenterId) {
-      recipients.add(task.creator.toString());
+    let mentioned = [];
+    if (commentContent.includes('@')) {
+      const [users, contacts] = await Promise.all([
+        User.find({ isActive: true }).select('name email').lean(),
+        Contact.find({ isActive: true }).select('fullName email').lean()
+      ]);
+      const contactPeople = contacts.map((contact) => ({ ...contact, name: contact.fullName, isContact: true }));
+      mentioned = findMentions(commentContent, [...users, ...contactPeople]).slice(0, 20);
+      // A contact with a login is told through the login, so nobody hears twice
+      mentioned = mentioned.map((person) => (person.isContact && person.email &&
+        users.find(({ email }) => email === person.email.toLowerCase())) || person);
+      mentioned = [...new Map(mentioned.map((person) => [idOf(person), person])).values()]
+        .filter((person) => idOf(person) !== commenterId);
     }
+    const mentionedIds = new Set(mentioned.map(idOf));
 
-    // Include assignees
-    (task.assignees || []).forEach((a) => {
-      const id = a._id ? a._id.toString() : a.toString();
-      if (id !== commenterId) {
-        recipients.add(id);
-      }
+    const recipients = await responsibleUsers(task);
+    recipients.add(idOf(task.creator));
+    for (const id of [commenterId, '', ...mentionedIds]) recipients.delete(id);
+
+    const details = {
+      taskTitle: task.title,
+      taskKey: task.taskKey,
+      commenterName,
+      commentSnippet: snippet
+    };
+    const actionUrl = taskUrl(task, 'comments');
+    const send = (recipientId, type, title, emailTemplate) => notificationService.dispatch({
+      recipientId,
+      type,
+      title,
+      message: `${task.title}: "${snippet.substring(0, 160)}"`,
+      taskId: task._id,
+      projectId: task.project?._id || task.project,
+      dedupKey: `comment-${task._id}-${Date.now()}-${recipientId}`,
+      metadata: { actorName: commenter?.name },
+      emailTemplate
     });
 
-    const actionUrl = `${env.FRONTEND_URL}/all-tasks`;
-    const snippet = commentContent.trim().substring(0, 120);
-
-    for (const recipientId of recipients) {
-      const dedupKey = `comment-${task._id}-${Date.now()}-${recipientId}`;
-      const emailTemplate = emailService.templates.commentAdded({
-        taskTitle: task.title,
-        taskKey: task.taskKey,
-        commenterName: commenter?.name || 'A teammate',
-        commentSnippet: snippet,
-        actionUrl
-      });
-
-      await notificationService.dispatch({
-        recipientId,
-        type: NOTIFICATION_TYPES.TASK_COMMENT_ADDED,
-        title: `New comment on ${task.taskKey}`,
-        message: `${commenter?.name || 'Someone'} commented: "${snippet}"`,
-        taskId: task._id,
-        projectId: task.project?._id || task.project,
-        dedupKey,
-        emailTemplate
-      });
+    for (const person of mentioned.filter(({ isContact }) => !isContact)) {
+      await send(person._id, NOTIFICATION_TYPES.TASK_MENTION, `${commenterName} mentioned you`,
+        emailService.templates.mentioned({ ...details, actionUrl }));
     }
+    for (const person of mentioned.filter(({ isContact, email }) => isContact && email)) {
+      void emailService.sendEmail({ to: person.email, ...emailService.templates.mentioned(details) })
+        .catch((error) => logger.error('Mention email to a contact failed:', error));
+    }
+    for (const recipientId of recipients) {
+      await send(recipientId, NOTIFICATION_TYPES.TASK_COMMENT_ADDED, `${commenterName} commented`,
+        emailService.templates.commentAdded({ ...details, actionUrl }));
+    }
+    return mentioned.map(({ name, email, isContact }) => ({ name, told: !isContact || Boolean(email) }));
   },
 
   /**

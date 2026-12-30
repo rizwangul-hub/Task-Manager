@@ -1,6 +1,8 @@
-import { Notification } from '../models/notification.model.js';
+import mongoose from 'mongoose';
+import { Notification, NOTIFICATION_TYPES } from '../models/notification.model.js';
 import { User } from '../models/user.model.js';
 import { emailService } from '../services/email.service.js';
+import { alertPreferencesOf, mergeAlertPreferences } from '../services/alertPreferences.js';
 import { AppError } from '../middleware/errorHandler.js';
 
 export const notificationController = {
@@ -15,11 +17,12 @@ export const notificationController = {
       const skip = (page - 1) * limit;
 
       // Strict recipient isolation: Users only ever see their own notifications
-      const query = { recipient: req.user._id };
+      const query = { recipient: req.user._id, dismissedAt: null };
 
       if (req.query.unread === 'true') {
         query.isRead = false;
       }
+      if (req.query.mentions === 'true') query.type = NOTIFICATION_TYPES.TASK_MENTION;
 
       const [notifications, total, unreadCount] = await Promise.all([
         Notification.find(query)
@@ -29,7 +32,7 @@ export const notificationController = {
           .skip(skip)
           .limit(limit),
         Notification.countDocuments(query),
-        Notification.countDocuments({ recipient: req.user._id, isRead: false })
+        Notification.countDocuments({ recipient: req.user._id, isRead: false, dismissedAt: null })
       ]);
 
       res.status(200).json({
@@ -58,7 +61,8 @@ export const notificationController = {
     try {
       const unreadCount = await Notification.countDocuments({
         recipient: req.user._id,
-        isRead: false
+        isRead: false,
+        dismissedAt: null
       });
 
       res.status(200).json({
@@ -182,7 +186,9 @@ export const notificationController = {
         });
       }
 
-      await Notification.deleteOne({ _id: notification._id });
+      notification.dismissedAt = new Date();
+      notification.isRead = true;
+      await notification.save();
 
       res.status(200).json({
         status: 'success',
@@ -208,14 +214,7 @@ export const notificationController = {
       res.status(200).json({
         status: 'success',
         data: {
-          preferences: user.notificationPreferences || {
-            emailNotifications: true,
-            taskAssigned: true,
-            taskStatusChanged: true,
-            taskDueDate: true,
-            taskComments: true,
-            overdueReminders: true
-          },
+          preferences: alertPreferencesOf(user),
           emailChannel: {
             configured: emailStatus.configured,
             connected: emailStatus.connected,
@@ -238,37 +237,13 @@ export const notificationController = {
    * PATCH /api/notifications/preferences
    */
   updatePreferences: async (req, res, next) => {
-    const {
-      emailNotifications,
-      taskAssigned,
-      taskStatusChanged,
-      taskDueDate,
-      taskComments,
-      overdueReminders
-    } = req.body;
-
     try {
       const user = await User.findById(req.user._id);
       if (!user) {
         return next(new AppError('User profile not found.', 404));
       }
 
-      const current = user.notificationPreferences || {};
-
-      user.notificationPreferences = {
-        emailNotifications:
-          typeof emailNotifications === 'boolean' ? emailNotifications : current.emailNotifications ?? true,
-        taskAssigned:
-          typeof taskAssigned === 'boolean' ? taskAssigned : current.taskAssigned ?? true,
-        taskStatusChanged:
-          typeof taskStatusChanged === 'boolean' ? taskStatusChanged : current.taskStatusChanged ?? true,
-        taskDueDate:
-          typeof taskDueDate === 'boolean' ? taskDueDate : current.taskDueDate ?? true,
-        taskComments:
-          typeof taskComments === 'boolean' ? taskComments : current.taskComments ?? true,
-        overdueReminders:
-          typeof overdueReminders === 'boolean' ? overdueReminders : current.overdueReminders ?? true
-      };
+      user.notificationPreferences = mergeAlertPreferences(user, req.body);
 
       await user.save();
 
@@ -276,7 +251,7 @@ export const notificationController = {
         status: 'success',
         message: 'Notification preferences updated successfully.',
         data: {
-          preferences: user.notificationPreferences
+          preferences: alertPreferencesOf(user)
         }
       });
     } catch (error) {

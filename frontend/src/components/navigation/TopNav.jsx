@@ -2,15 +2,12 @@ import React, { useState, useRef, useEffect } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../hooks/useAuth';
 import { useToast } from '../../hooks/useToast';
-import { useNotifications } from '../../hooks/useNotifications';
-import { formatRelativeTime } from '../../utils/date';
+import NotificationBell from './NotificationBell';
 import {
   Menu,
   Search,
-  Bell,
   User,
   Shield,
-  CheckCircle2,
   X,
   LogOut,
   PanelLeftClose,
@@ -22,26 +19,13 @@ export const TopNav = ({ onOpenMobileSidebar, apiStatus, isSidebarHidden, onTogg
   const navigate = useNavigate();
   const { user, role, logout } = useAuth();
   const { toast } = useToast();
-  const {
-    unreadCount,
-    recentNotifications,
-    fetchRecentNotifications,
-    markAsRead,
-    markAllAsRead
-  } = useNotifications();
-
-  const [showNotifications, setShowNotifications] = useState(false);
   const [showUserMenu, setShowUserMenu] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
 
-  const notificationRef = useRef(null);
   const userMenuRef = useRef(null);
 
   useEffect(() => {
     const handleClickOutside = (event) => {
-      if (notificationRef.current && !notificationRef.current.contains(event.target)) {
-        setShowNotifications(false);
-      }
       if (userMenuRef.current && !userMenuRef.current.contains(event.target)) {
         setShowUserMenu(false);
       }
@@ -166,97 +150,7 @@ export const TopNav = ({ onOpenMobileSidebar, apiStatus, isSidebarHidden, onTogg
         </div>
 
         {/* Notifications Dropdown */}
-        <div className="header-menu-container" ref={notificationRef}>
-          <button
-            type="button"
-            className={`header-icon-btn ${showNotifications ? 'active' : ''}`}
-            onClick={() => {
-              const nextState = !showNotifications;
-              setShowNotifications(nextState);
-              setShowUserMenu(false);
-              if (nextState) {
-                fetchRecentNotifications();
-              }
-            }}
-            aria-label={`Notifications (${unreadCount} unread)`}
-            aria-expanded={showNotifications}
-          >
-            <Bell size={18} />
-            {unreadCount > 0 && (
-              <span className="notification-badge-dot" aria-label={`${unreadCount} unread`}>
-                {unreadCount > 99 ? '99+' : unreadCount}
-              </span>
-            )}
-          </button>
-
-          {showNotifications && (
-            <div className="header-dropdown-panel notification-dropdown" role="dialog" aria-label="Notifications Panel">
-              <div className="dropdown-panel-header">
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <h4 className="dropdown-panel-title">Notifications</h4>
-                  <span className="dropdown-tag">{unreadCount} Unread</span>
-                </div>
-                {unreadCount > 0 && (
-                  <button
-                    type="button"
-                    className="dropdown-action-text-btn"
-                    onClick={markAllAsRead}
-                  >
-                    Mark all read
-                  </button>
-                )}
-              </div>
-              <div className="dropdown-panel-body">
-                {recentNotifications.length === 0 ? (
-                  <div className="dropdown-empty-state">
-                    <CheckCircle2 size={32} className="dropdown-empty-icon" />
-                    <p className="dropdown-empty-title">All caught up!</p>
-                    <p className="dropdown-empty-subtitle">
-                      You will be notified when tasks are assigned to you or deadlines are modified.
-                    </p>
-                  </div>
-                ) : (
-                  <div className="dropdown-notifications-list">
-                    {recentNotifications.map((n) => (
-                      <div
-                        key={n._id}
-                        className={`dropdown-notif-item ${!n.isRead ? 'unread' : ''}`}
-                        onClick={() => {
-                          if (!n.isRead) markAsRead(n._id);
-                          setShowNotifications(false);
-                          navigate('/notifications');
-                        }}
-                        role="button"
-                        tabIndex={0}
-                      >
-                        <div className="dropdown-notif-dot-wrap">
-                          {!n.isRead && <span className="unread-dot" />}
-                        </div>
-                        <div className="dropdown-notif-content">
-                          <p className="dropdown-notif-title">{n.title}</p>
-                          <p className="dropdown-notif-message">{n.message}</p>
-                          <span className="dropdown-notif-time">{formatRelativeTime(n.createdAt)}</span>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-              <div className="dropdown-panel-footer">
-                <button
-                  type="button"
-                  className="dropdown-view-all-btn"
-                  onClick={() => {
-                    setShowNotifications(false);
-                    navigate('/notifications');
-                  }}
-                >
-                  View all notifications &rarr;
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
+        <NotificationBell onOpen={() => setShowUserMenu(false)} />
 
         {/* Back to Central Portal Button */}
         <button
@@ -277,7 +171,6 @@ export const TopNav = ({ onOpenMobileSidebar, apiStatus, isSidebarHidden, onTogg
             className={`user-avatar-btn ${showUserMenu ? 'active' : ''}`}
             onClick={() => {
               setShowUserMenu(!showUserMenu);
-              setShowNotifications(false);
             }}
             aria-label="User Account Menu"
             aria-expanded={showUserMenu}

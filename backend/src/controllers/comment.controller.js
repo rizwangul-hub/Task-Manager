@@ -82,7 +82,7 @@ export const commentController = {
       // Audit log event
       await TaskEvent.logEvent({
         task: task._id,
-        project: task.project._id || task.project,
+        project: task.project?._id || task.project || null,
         user: req.user._id,
         action: TASK_EVENT_ACTIONS.COMMENT_ADDED,
         details: {
@@ -92,7 +92,7 @@ export const commentController = {
       });
 
       // Dispatch notifications to assignees and creator
-      await notificationService.notifyTaskComment(task, req.user, content.trim());
+      const mentioned = await notificationService.notifyTaskComment(task, req.user, content.trim());
 
       const populated = await Comment.findById(comment._id).populate('author', 'name email role');
 
@@ -100,7 +100,8 @@ export const commentController = {
         status: 'success',
         message: 'Comment added successfully.',
         data: {
-          comment: populated.toJSON()
+          comment: populated.toJSON(),
+          mentioned
         }
       });
     } catch (error) {

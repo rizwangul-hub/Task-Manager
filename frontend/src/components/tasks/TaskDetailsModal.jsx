@@ -9,6 +9,7 @@ import StatusOptions from '../ui/StatusOptions';
 import RepeatSettings from './RepeatSettings';
 import { statusOf, useStatuses } from '../../utils/statusStore';
 import { taskService } from '../../services/taskService';
+import { contactService } from '../../services/contactService';
 import { userService } from '../../services/userService';
 import { useAuth } from '../../hooks/useAuth';
 import { useToast } from '../../hooks/useToast';
@@ -239,10 +240,19 @@ export const TaskDetailsModal = ({
 
   useEffect(() => {
     if (!isOpen || activeTab !== 'comments' || teamMembers.length) return;
-    userService.getUsers({ limit: 100, status: 'active' })
-      .then((res) => setTeamMembers(res.data.users || []))
-      .catch((err) => toast.error(err.message || 'Failed to load team members.'));
-  }, [activeTab, isOpen, teamMembers.length, toast]);
+    Promise.all([
+      userService.getUsers({ limit: 100, status: 'active' }).then((res) => res.data.users || []).catch(() => []),
+      contactService.getContacts({ status: 'all' }).then((res) => res.data.contacts || []).catch(() => [])
+    ]).then(([users, contacts]) => {
+      const emails = new Set(users.map((member) => member.email?.toLowerCase()));
+      setTeamMembers([
+        ...users,
+        ...contacts
+          .filter((contact) => contact.isActive && !(contact.email && emails.has(contact.email.toLowerCase())))
+          .map((contact) => ({ _id: contact._id, name: contact.fullName, email: contact.email || 'No email' }))
+      ]);
+    });
+  }, [activeTab, isOpen, teamMembers.length]);
 
   // Fast status switcher inside modal
   const handleStatusChange = async (newStatus) => {
@@ -267,7 +277,9 @@ export const TaskDetailsModal = ({
       const res = await taskService.createComment(taskId, newComment.trim());
       setComments((prev) => [...prev, res.data.comment]);
       setNewComment('');
-      toast.success('Comment posted.');
+      const untold = (res.data.mentioned || []).filter((person) => !person.told).map((person) => person.name);
+      if (untold.length) toast.info(`Posted, but ${untold.join(', ')} has no email in Contacts, so they were not told.`);
+      else toast.success('Update posted.');
       if (activeTab === 'activity') loadActivity();
     } catch (err) {
       toast.error(err.message || 'Failed to post comment.');
@@ -324,6 +336,13 @@ export const TaskDetailsModal = ({
     : teamMembers.filter((member) =>
       member.name?.toLowerCase().includes(mentionQuery.toLowerCase())
     ).slice(0, 5);
+
+  const mentionNames = teamMembers.map((member) => member.name).filter(Boolean).sort((a, b) => b.length - a.length)
+    .map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const withMentions = (content) => (mentionNames.length
+    ? content.split(new RegExp(`(@(?:${mentionNames.join('|')}))(?![\\p{L}\\p{N}])`, 'giu'))
+      .map((part, index) => (index % 2 ? <span className="mention" key={index}>{part}</span> : part))
+    : content);
 
   const insertMention = (member) => {
     setNewComment((value) => value.replace(/(?:^|\s)@[^\s@]*$/, (match) => {
@@ -903,7 +922,7 @@ export const TaskDetailsModal = ({
                                 </button>
                               )}
                             </div>
-                            <p className="comment-body">{comment.content}</p>
+                            <p className="comment-body">{withMentions(comment.content)}</p>
                           </div>
                         );
                       })
@@ -922,7 +941,7 @@ export const TaskDetailsModal = ({
                       </div>
                     )}
                     <textarea
-                      placeholder="Write a comment or project update..."
+                      placeholder="Write an update. Type @ to mention someone..."
                       value={newComment}
                       onChange={(e) => setNewComment(e.target.value)}
                       rows={3}

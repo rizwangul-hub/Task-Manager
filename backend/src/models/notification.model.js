@@ -7,6 +7,7 @@ export const NOTIFICATION_TYPES = {
   TASK_OVERDUE: 'TASK_OVERDUE',
   TASK_UPCOMING_DUE: 'TASK_UPCOMING_DUE',
   TASK_COMMENT_ADDED: 'TASK_COMMENT_ADDED',
+  TASK_MENTION: 'TASK_MENTION',
   TASK_STATUS_CHANGED: 'TASK_STATUS_CHANGED',
   STATUS_CHANGED: 'STATUS_CHANGED',
   DEADLINE_NEAR: 'DEADLINE_NEAR',
@@ -81,6 +82,11 @@ const notificationSchema = new mongoose.Schema(
       default: EMAIL_DELIVERY_STATUSES.PENDING
     },
     readAt: {
+      type: Date,
+      default: null
+    },
+    // Removed from the list by its owner; kept so the same alert is not sent again
+    dismissedAt: {
       type: Date,
       default: null
     },

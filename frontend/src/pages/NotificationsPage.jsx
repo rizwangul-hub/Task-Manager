@@ -31,7 +31,7 @@ export const NotificationsPage = () => {
   const [notifications, setNotifications] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [unreadOnly, setUnreadOnly] = useState(false);
+  const [filter, setFilter] = useState('all');
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [totalCount, setTotalCount] = useState(0);
@@ -47,7 +47,8 @@ export const NotificationsPage = () => {
       const res = await notificationService.getNotifications({
         page,
         limit: 15,
-        unread: unreadOnly ? 'true' : undefined
+        unread: filter === 'unread' ? 'true' : undefined,
+        mentions: filter === 'mentions' ? 'true' : undefined
       });
       setNotifications(res.data.notifications || []);
       setTotalPages(res.data.pagination?.pages || 1);
@@ -58,7 +59,7 @@ export const NotificationsPage = () => {
     } finally {
       setLoading(false);
     }
-  }, [page, unreadOnly, fetchUnreadCount]);
+  }, [page, filter, fetchUnreadCount]);
 
   useEffect(() => {
     fetchNotifications();
@@ -113,10 +114,12 @@ export const NotificationsPage = () => {
         return <CheckSquare size={18} className="notif-type-icon assigned" />;
       case 'TASK_STATUS_CHANGED':
         return <RefreshCw size={18} className="notif-type-icon status" />;
+      case 'TASK_MENTION':
       case 'TASK_COMMENT_ADDED':
         return <MessageSquare size={18} className="notif-type-icon comment" />;
       case 'TASK_OVERDUE':
         return <AlertTriangle size={18} className="notif-type-icon overdue" />;
+      case 'DEADLINE_NEAR':
       case 'TASK_UPCOMING_DUE':
       case 'TASK_DUE_DATE_CHANGED':
         return <Clock size={18} className="notif-type-icon due" />;
@@ -159,27 +162,16 @@ export const NotificationsPage = () => {
     >
       {/* Tabs Filter Bar */}
       <div className="mywork-tabs-bar">
-        <button
-          type="button"
-          className={`tab-btn ${!unreadOnly ? 'active' : ''}`}
-          onClick={() => {
-            setUnreadOnly(false);
-            setPage(1);
-          }}
-        >
-          All Notifications ({!unreadOnly ? totalCount : 'All'})
-        </button>
-
-        <button
-          type="button"
-          className={`tab-btn ${unreadOnly ? 'active' : ''}`}
-          onClick={() => {
-            setUnreadOnly(true);
-            setPage(1);
-          }}
-        >
-          Unread Only ({globalUnreadCount})
-        </button>
+        {[['all', 'All'], ['unread', `Unread (${globalUnreadCount})`], ['mentions', 'Mentions']].map(([key, label]) => (
+          <button
+            type="button"
+            key={key}
+            className={`tab-btn ${filter === key ? 'active' : ''}`}
+            onClick={() => { setFilter(key); setPage(1); }}
+          >
+            {label}
+          </button>
+        ))}
       </div>
 
       {/* Main Content */}
@@ -196,11 +188,11 @@ export const NotificationsPage = () => {
       {!loading && !error && notifications.length === 0 && (
         <EmptyState
           icon={CheckCircle2}
-          title={unreadOnly ? 'No Unread Notifications' : 'Notification Inbox is Empty'}
+          title={{ all: 'No notifications yet', unread: 'Nothing unread', mentions: 'No mentions yet' }[filter]}
           description={
-            unreadOnly
-              ? 'You have caught up with all your notifications. Switch to "All Notifications" to review past events.'
-              : 'You will receive real-time notifications for task reminders, upcoming deadlines, status changes, and system updates.'
+            filter === 'mentions'
+              ? 'You will see it here when someone writes @ and your name in an update.'
+              : 'You will be told here about your tasks, due dates and updates.'
           }
         />
       )}

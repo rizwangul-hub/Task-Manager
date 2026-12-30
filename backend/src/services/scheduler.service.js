@@ -2,7 +2,6 @@ import cron from 'node-cron';
 import { Task, TASK_STATUSES } from '../models/task.model.js';
 import { NotificationOutbox, OUTBOX_STATUSES } from '../models/notificationOutbox.model.js';
 import { Notification, NOTIFICATION_TYPES, EMAIL_DELIVERY_STATUSES } from '../models/notification.model.js';
-import { notificationService } from './notification.service.js';
 import { emailService } from './email.service.js';
 import { env } from '../config/env.js';
 import { logger } from '../utils/logger.js';
@@ -10,16 +9,51 @@ import { taskAssignmentNotificationService } from './taskAssignmentNotification.
 import { taskAssignmentEmailService } from './taskAssignmentEmail.service.js';
 import { runOverdueAutomations } from './automation.service.js';
 import { runRepeatSchedules } from './repeat.service.js';
-import { startOfDay } from '../utils/day.js';
+import { formatDay, startOfDay } from '../utils/day.js';
+import { isAlertAllowed } from './alertPreferences.js';
+import { notificationService, taskUrl } from './notification.service.js';
+import { User } from '../models/user.model.js';
 
 let cronTask = null;
 let taskWhatsAppOutboxTimer = null;
+
+const lower = (email) => email?.trim().toLowerCase() || '';
+
+/** Bell alerts for due tasks: the people doing the task, or its creator when none of them has a login. */
+async function sendDueBells(tasks, userIdByEmail, { type, prefix, title }) {
+  const alerts = tasks.flatMap((task) => {
+    const contactUser = userIdByEmail.get(lower(task.assignedContact?.email));
+    const people = new Set([...(task.assignees || []).map((user) => (user._id || user).toString()), ...(contactUser ? [contactUser] : [])]);
+    if (!people.size && task.creator) people.add((task.creator._id || task.creator).toString());
+    const day = new Date(task.dueDate).toISOString().slice(0, 10);
+    return [...people].map((recipientId) => ({ task, recipientId, dedupKey: `${prefix}-${task._id}-${recipientId}-${day}` }));
+  });
+  if (!alerts.length) return 0;
+  const sent = await Notification.find({ dedupKey: { $in: alerts.map(({ dedupKey }) => dedupKey) } }).select('dedupKey').lean();
+  const known = new Set(sent.map(({ dedupKey }) => dedupKey));
+  let count = 0;
+  for (const { task, recipientId, dedupKey } of alerts.filter((alert) => !known.has(alert.dedupKey))) {
+    // The email reminder is sent by checkDeadlinesAndOverdue
+    if (await notificationService.dispatch({
+      recipientId,
+      type,
+      title: title(formatDay(task.dueDate)),
+      message: task.title,
+      taskId: task._id,
+      projectId: task.project?._id || task.project,
+      dedupKey,
+      channel: 'IN_APP'
+    })) count++;
+  }
+  return count;
+}
 
 export async function checkDeadlinesAndOverdue() {
   const now = new Date();
   const next24Hours = new Date(now.getTime() + 24 * 60 * 60 * 1000);
   const adminEmail = process.env.INITIAL_ADMIN_EMAIL || env.EMAIL.emailUser;
   let sentCount = 0;
+  let mutedEmails = null;
 
   for (const [alertType, query, isOverdue] of [
     [
@@ -51,6 +85,13 @@ export async function checkDeadlinesAndOverdue() {
       .populate('project', 'name')
       .limit(500);
 
+    if (tasks.length && !mutedEmails) {
+      const users = await User.find({}).select('email notificationPreferences').lean();
+      mutedEmails = new Set(users
+        .filter((user) => !isAlertAllowed(user, NOTIFICATION_TYPES.TASK_OVERDUE, 'email'))
+        .map(({ email }) => lower(email)));
+    }
+
     for (const task of tasks) {
       const contact = task.assignedContact?.isActive ? task.assignedContact : null;
       const contactEmail = contact?.email?.trim().toLowerCase();
@@ -71,9 +112,7 @@ export async function checkDeadlinesAndOverdue() {
         taskTitle: task.title,
         taskKey: task.taskKey,
         projectName: task.project?.name || '',
-        dueDate: new Date(task.dueDate).toLocaleDateString('en-GB', {
-          day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC'
-        }),
+        dueDate: formatDay(task.dueDate),
         isOverdue
       };
       const alreadyTold = new Set(task.alertEmailsSentTo || []);
@@ -82,14 +121,14 @@ export async function checkDeadlinesAndOverdue() {
 
       for (const recipient of recipients) {
         const mark = `${alertType}:${recipient}`;
-        if (alreadyTold.has(mark)) continue;
+        if (alreadyTold.has(mark) || mutedEmails.has(recipient)) continue;
         // Contacts have no login, so their email carries no link to the app
         const template = recipient === contactEmail
           ? emailService.templates.contactDueReminder({ ...details, contactName: contact.fullName })
           : emailService.templates.dueReminder({
               ...details,
               projectName: details.projectName || 'Project',
-              actionUrl: `${env.FRONTEND_URL}/all-tasks`
+              actionUrl: taskUrl(task)
             });
         try {
           const result = await emailService.sendEmail({ to: recipient, ...template });
@@ -129,7 +168,6 @@ export const schedulerService = {
   runDueRemindersCheck: async () => {
     logger.info('[SCHEDULER] Checking for upcoming deadlines and overdue tasks...');
     const now = new Date();
-    const todayStr = now.toISOString().split('T')[0];
     const dueSoonWindow = new Date(now.getTime() + 24 * 60 * 60 * 1000);
 
     let processedCount = 0;
@@ -143,39 +181,9 @@ export const schedulerService = {
         status: { $ne: TASK_STATUSES.DONE },
         dueDate: { $ne: null, $lt: startOfDay(now) }
       })
-        .populate('project', 'name')
-        .limit(100);
-
-      for (const task of overdueTasks) {
-        if (!task.assignees || task.assignees.length === 0) continue;
-
-        for (const assignee of task.assignees) {
-          const recipientId = assignee._id ? assignee._id.toString() : assignee.toString();
-          const dedupKey = `overdue-${task._id}-${recipientId}-${todayStr}`;
-
-          const emailTemplate = emailService.templates.dueReminder({
-            taskTitle: task.title,
-            taskKey: task.taskKey,
-            projectName: task.project?.name || 'Project',
-            dueDate: new Date(task.dueDate).toLocaleDateString(),
-            isOverdue: true,
-            actionUrl: `${env.FRONTEND_URL}/all-tasks`
-          });
-
-          await notificationService.dispatch({
-            recipientId,
-            type: NOTIFICATION_TYPES.TASK_OVERDUE,
-            title: `OVERDUE: Task ${task.taskKey}`,
-            message: `Deliverable "${task.title}" is overdue (due: ${new Date(task.dueDate).toLocaleDateString()}).`,
-            taskId: task._id,
-            projectId: task.project?._id || task.project,
-            dedupKey,
-            emailTemplate,
-            channel: 'IN_APP'
-          });
-          processedCount++;
-        }
-      }
+        .populate('assignedContact', 'email')
+        .sort({ dueDate: -1 })
+        .limit(500);
 
       // 2. Process one-time 24-hour warnings for tasks not previously reminded.
       const upcomingTasks = await Task.find({
@@ -184,43 +192,19 @@ export const schedulerService = {
         status: { $ne: TASK_STATUSES.DONE },
         dueDate: { $gte: startOfDay(now), $lte: dueSoonWindow }
       })
-        .populate('project', 'name projectKey')
+        .populate('assignedContact', 'email')
         .limit(500);
 
-      for (const task of upcomingTasks) {
-        if (!task.assignees || task.assignees.length === 0) continue;
-
-        for (const assignee of task.assignees) {
-          const recipientId = assignee._id ? assignee._id.toString() : assignee.toString();
-          const dedupKey = `deadline-near-${task._id}-${recipientId}`;
-
-          const emailTemplate = emailService.templates.dueReminder({
-            taskTitle: task.title,
-            taskKey: task.taskKey,
-            projectName: task.project?.name || 'Project',
-            dueDate: new Date(task.dueDate).toLocaleDateString(),
-            isOverdue: false,
-            actionUrl: `${env.FRONTEND_URL}/all-tasks`
-          });
-
-          await notificationService.dispatch({
-            recipientId,
-            type: NOTIFICATION_TYPES.DEADLINE_NEAR,
-            title: `Reminder: Task ${task.taskKey} due soon`,
-            message: `Deliverable "${task.title}" is due within 24 hours (${new Date(task.dueDate).toLocaleString()}).`,
-            taskId: task._id,
-            projectId: task.project?._id || task.project,
-            dedupKey,
-            emailTemplate,
-            channel: 'IN_APP'
-          });
-          processedCount++;
-        }
-
-        await Task.updateOne(
-          { _id: task._id, reminderSent: false },
-          { $set: { reminderSent: true } }
-        );
+      if (overdueTasks.length || upcomingTasks.length) {
+        const users = await User.find({ isActive: true }).select('email').lean();
+        const userIdByEmail = new Map(users.map(({ _id, email }) => [lower(email), _id.toString()]));
+        processedCount += await sendDueBells(overdueTasks, userIdByEmail, {
+          type: NOTIFICATION_TYPES.TASK_OVERDUE, prefix: 'overdue', title: (day) => `Overdue since ${day}`
+        });
+        processedCount += await sendDueBells(upcomingTasks, userIdByEmail, {
+          type: NOTIFICATION_TYPES.DEADLINE_NEAR, prefix: 'deadline-near', title: (day) => `Due soon: ${day}`
+        });
+        await Task.updateMany({ _id: { $in: upcomingTasks.map(({ _id }) => _id) } }, { $set: { reminderSent: true } });
       }
 
       logger.info(`[SCHEDULER] Deadline check completed. Dispatched ${processedCount} in-app alerts and sent ${emailAlerts.sentCount} email alert(s).`);
