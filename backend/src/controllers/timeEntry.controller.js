@@ -3,6 +3,7 @@ import { TimeEntry } from '../models/timeEntry.model.js';
 import { TaskEvent, TASK_EVENT_ACTIONS } from '../models/taskEvent.model.js';
 import { USER_ROLES } from '../models/user.model.js';
 import { logTime, refreshTotalTime } from '../services/timeLog.service.js';
+import { canEdit, taskAccess } from '../services/access.service.js';
 import { AppError } from '../middleware/errorHandler.js';
 
 export const timeEntryController = {
@@ -14,22 +15,12 @@ export const timeEntryController = {
     const { id } = req.params;
 
     try {
-      const task = await Task.findById(id).populate('project', 'manager members');
+      const task = await Task.findById(id).populate('project', 'manager members access');
       if (!task) {
         return next(new AppError('Task not found.', 404));
       }
 
-      // Members must belong to the board or be assigned to the task.
-      if (req.user.role === USER_ROLES.MEMBER) {
-        const isAssignee = task.assignees?.some((a) => (a._id || a).toString() === req.user._id.toString());
-        const isProjectMember =
-          task.project?.members?.some((m) => (m._id || m).toString() === req.user._id.toString()) ||
-          (task.project?.manager?._id || task.project?.manager)?.toString() === req.user._id.toString();
-
-        if (!isAssignee && !isProjectMember) {
-          return next(new AppError('Access denied: You cannot view time entries for this task.', 403));
-        }
-      }
+      if (!await taskAccess(req.user, task)) return next(new AppError('Access denied: You cannot view time entries for this task.', 403));
 
       const entries = await TimeEntry.find({ task: id })
         .sort({ date: -1, createdAt: -1 })
@@ -64,19 +55,12 @@ export const timeEntryController = {
     }
 
     try {
-      const task = await Task.findById(id).populate('project', 'manager members');
+      const task = await Task.findById(id).populate('project', 'manager members access');
       if (!task) {
         return next(new AppError('Task not found.', 404));
       }
 
-      // Members may log time only to tasks assigned to them.
-      if (req.user.role === USER_ROLES.MEMBER) {
-        const isAssignee = task.assignees?.some((a) => (a._id || a).toString() === req.user._id.toString());
-
-        if (!isAssignee) {
-          return next(new AppError('Access denied: You cannot log time on this task.', 403));
-        }
-      }
+      if (!canEdit(await taskAccess(req.user, task))) return next(new AppError('Access denied: You cannot log time on this task.', 403));
 
       const entryDate = date ? new Date(date) : new Date();
       if (isNaN(entryDate.getTime())) {

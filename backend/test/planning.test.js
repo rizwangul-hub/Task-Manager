@@ -225,9 +225,9 @@ test('My Work includes tasks given to the contact with the same email', async (t
   for (const handler of [taskController.getTasks, taskController.exportTasksCsv]) {
     await call(handler, { user, query: { assignee: 'me', search: 'rent' } });
   }
-  assert.deepEqual(contactQuery, { email: 'me@example.com' });
+  assert.deepEqual(contactQuery, { $or: [{ user: admin._id }, { user: null, email: 'me@example.com' }] });
   for (const query of queries) {
-    assert.deepEqual(query.$and[0].$or, [{ assignees: admin._id }, { assignedContact: { $in: [contact._id] } }]);
+    assert.deepEqual(query.$and[0].$or, [{ assignees: admin._id }, { assignedContact: { $in: [String(contact._id)] } }]);
     assert.equal(query.$or.length, 3);
   }
   assert.equal(queries.length, 2);

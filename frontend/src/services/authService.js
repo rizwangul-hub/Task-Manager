@@ -5,6 +5,14 @@ export const authService = {
     return apiClient.post('/auth/login', { email, password });
   },
 
+  requestPasswordLink: async (email) => {
+    return apiClient.post('/auth/password-link', { email });
+  },
+
+  setPassword: async (token, password) => {
+    return apiClient.post('/auth/set-password', { token, password });
+  },
+
   logout: async () => {
     return apiClient.post('/auth/logout');
   },

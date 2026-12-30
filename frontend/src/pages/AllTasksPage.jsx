@@ -20,6 +20,7 @@ import TimelineView from '../components/timeline/TimelineView';
 import { taskService } from '../services/taskService';
 import { socketService } from '../services/socket';
 import { projectService } from '../services/projectService';
+import BoardAccessModal from '../components/tasks/BoardAccessModal';
 import { contactService } from '../services/contactService';
 import { boardService } from '../services/boardService';
 import { userService } from '../services/userService';
@@ -44,7 +45,8 @@ import {
   ChevronRight,
   ArrowUpDown,
   Layers,
-  Trash2
+  Trash2,
+  Users
 } from 'lucide-react';
 
 const DEFAULT_COLUMNS = {
@@ -71,7 +73,7 @@ const readColumns = () => {
 export const AllTasksPage = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const { toast } = useToast();
-  const { user, canManageBoard, canEditTask } = useAuth();
+  const { user, canManageBoard, canEditTask, canEditBoard } = useAuth();
   const canManage = canManageBoard();
 
   // Persistent View Preferences
@@ -125,7 +127,8 @@ export const AllTasksPage = () => {
   const [selectedTask, setSelectedTask] = useState(null);
   const [submitting, setSubmitting] = useState(false);
   const [detailsTaskId, setDetailsTaskId] = useState(null);
-  const [detailsInitialTab, setDetailsInitialTab] = useState('overview');
+  const [detailsInitialTab, setDetailsInitialTab] = useState('comments');
+  const [isAccessOpen, setIsAccessOpen] = useState(false);
   const [isDetailsOpen, setIsDetailsOpen] = useState(false);
 
   // Form Fields
@@ -230,7 +233,7 @@ export const AllTasksPage = () => {
     if (!activeView) localStorage.setItem('pixx_task_visible_cols', JSON.stringify(updated));
   };
 
-  const handleOpenDetails = (task, initialTab = 'overview') => {
+  const handleOpenDetails = (task, initialTab = 'comments') => {
     setDetailsTaskId(task._id);
     setDetailsInitialTab(initialTab);
     setIsDetailsOpen(true);
@@ -475,6 +478,10 @@ export const AllTasksPage = () => {
       const updatedTask = payload?.task;
       const taskId = updatedTask?._id || payload?.taskId;
       if (!taskId) return;
+      if (payload.type === 'ARCHIVED') {
+        setTasks((current) => current.filter((task) => task._id !== taskId));
+        return;
+      }
       setTasks((current) => current.map((task) =>
         task._id === taskId
           ? { ...task, ...(updatedTask || {}), ...(payload.status ? { status: payload.status } : {}) }
@@ -483,8 +490,12 @@ export const AllTasksPage = () => {
     };
 
     const handleIncomingTask = (task) => {
-      console.log('📥 [FRONTEND_SOCKET] Incoming task received:', task);
       if (!task?._id || task.parentTask) return;
+      if (!canManage) {
+        // The list from the server also says what a member may do with the new task
+        void fetchTasks({ quiet: true });
+        return;
+      }
 
       const createdProjectId = task.project?._id || task.project;
       if (projectFilter && createdProjectId && createdProjectId.toString() !== projectFilter.toString()) {
@@ -506,7 +517,7 @@ export const AllTasksPage = () => {
       socket.off('task:created', handleIncomingTask);
       socket.off('task:new', handleIncomingTask);
     };
-  }, [projectFilter]);
+  }, [projectFilter, canManage, fetchTasks]);
 
   const { lastStopped } = useTimer();
   useEffect(() => {
@@ -541,7 +552,8 @@ export const AllTasksPage = () => {
     setSearchParams(boardAddress(viewId));
   };
 
-  const boardName = projects.find((project) => project._id === projectFilter)?.name || (projectFilter ? 'Board' : 'All boards');
+  const board = projects.find((project) => project._id === projectFilter);
+  const boardName = board?.name || (projectFilter ? 'Board' : 'All boards');
   const hasActiveFilters = Boolean(
     search || statusFilter || priorityFilter || contactFilter || dueDateFrom || dueDateTo || dueFilter || groupBy !== 'groupTitle'
   );
@@ -719,6 +731,11 @@ export const AllTasksPage = () => {
       className="board-page"
       actions={
         <div className="workspace-top-bar">
+          {canManage && board && (
+            <Button variant="secondary" size="sm" onClick={() => setIsAccessOpen(true)}>
+              <Users size={15} /> People
+            </Button>
+          )}
           {canManage && (
             <Button variant="secondary" size="sm" onClick={() => setIsActivityOpen(true)}>
               <History size={15} /> Activity log
@@ -759,6 +776,8 @@ export const AllTasksPage = () => {
         />
       </div>
 
+      {isAccessOpen && board && <BoardAccessModal key={board._id} board={board} onClose={() => setIsAccessOpen(false)} />}
+
       {isActivityOpen && (
         <BoardActivity
           key={projectFilter}
@@ -772,7 +791,7 @@ export const AllTasksPage = () => {
       <div className="workspace-toolbar">
         {canManage && (
           <Button variant="primary" size="sm" onClick={handleOpenCreate}>
-            <Plus size={16} /> New task
+            <Plus size={16} /> New item
           </Button>
         )}
         <div className="toolbar-search-wrap">
@@ -912,6 +931,7 @@ export const AllTasksPage = () => {
             onToggleColumn={toggleColumn}
             onOpenDetails={handleOpenDetails}
             onUpdateTask={handleBoardTaskUpdate}
+            canAdd={canEditBoard(board)}
             onQuickCreate={handleBoardQuickCreate}
             onDeleteTask={handleDeleteTask}
             columns={columns.filter((column) => !column.project || column.project === projectFilter)}
@@ -1165,7 +1185,7 @@ export const AllTasksPage = () => {
         taskId={shownTaskId}
         initialTab={linkedTaskId ? linkedTab : detailsInitialTab}
         onClose={closeDetails}
-        onTaskUpdated={fetchTasks}
+        onTaskUpdated={() => fetchTasks({ quiet: true })}
         onTaskDeleted={(deletedId) => {
           setTasks((prev) => prev.filter((t) => t._id !== deletedId));
           setTotalTasks((prev) => Math.max(0, prev - 1));

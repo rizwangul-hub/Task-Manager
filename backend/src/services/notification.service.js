@@ -19,21 +19,19 @@ import { statusLabel } from '../models/taskStatus.model.js';
 import { Contact } from '../models/contact.model.js';
 import { formatDay } from '../utils/day.js';
 import { findMentions } from '../utils/mentions.js';
+import { loginOfContact } from './access.service.js';
 import { isAlertAllowed } from './alertPreferences.js';
 
 const idOf = (value) => (value?._id || value)?.toString() || '';
 export const taskUrl = (task, tab) => `${env.FRONTEND_URL}/all-tasks?task=${idOf(task)}${tab ? `&tab=${tab}` : ''}`;
 
-/** Logins that follow a task: its assignees, and the login with the same email as the assigned contact. */
+/** Logins that follow a task: its assignees, and the login of the assigned contact. */
 const responsibleUsers = async (task) => {
   const ids = new Set((task.assignees || []).map(idOf));
   if (task.assignedContact) {
     try {
-      const contact = task.assignedContact.fullName
-        ? task.assignedContact
-        : await Contact.findById(task.assignedContact).select('email').lean();
-      const user = contact?.email && await User.findOne({ email: contact.email.trim().toLowerCase() }).select('_id').lean();
-      if (user) ids.add(idOf(user));
+      const login = await loginOfContact(task.assignedContact);
+      if (login) ids.add(login);
     } catch (error) {
       logger.error('Could not find the login of the assigned contact:', error);
     }
@@ -378,7 +376,7 @@ export const notificationService = {
    * Trigger: Comment Added. People named with @ get a mention, the rest of the task a comment alert.
    * Returns who was named and whether they could be told.
    */
-  notifyTaskComment: async (task, commenter, commentContent) => {
+  notifyTaskComment: async (task, commenter, commentContent, repliedTo = null) => {
     if (!task || !commentContent) return [];
     const commenterId = idOf(commenter);
     const commenterName = commenter?.name || 'A teammate';
@@ -402,6 +400,7 @@ export const notificationService = {
 
     const recipients = await responsibleUsers(task);
     recipients.add(idOf(task.creator));
+    recipients.add(idOf(repliedTo));
     for (const id of [commenterId, '', ...mentionedIds]) recipients.delete(id);
 
     const details = {

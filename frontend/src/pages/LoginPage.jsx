@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useNavigate, useLocation, Navigate } from 'react-router-dom';
+import { Link, useNavigate, useLocation, Navigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { useToast } from '../hooks/useToast';
 import FormField from '../components/ui/FormField';
@@ -133,6 +133,8 @@ export const LoginPage = () => {
             Sign In
           </Button>
         </form>
+
+        <p className="login-links"><Link to="/forgot-password">Forgot your password?</Link></p>
 
         <PwaInstallCard />
 

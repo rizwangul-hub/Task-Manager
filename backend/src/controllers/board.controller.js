@@ -8,7 +8,7 @@ import { Contact } from '../models/contact.model.js';
 import { Task } from '../models/task.model.js';
 import { TaskEvent } from '../models/taskEvent.model.js';
 import { loadTaskStatuses } from '../models/taskStatus.model.js';
-import { USER_ROLES } from '../models/user.model.js';
+import { ACCESS, canEdit, isManager, taskAccess } from '../services/access.service.js';
 import { validateAutomation } from '../services/automation.service.js';
 import { ensurePositions, positionBeside, setPosition } from '../services/taskOrder.service.js';
 import { taskController } from './task.controller.js';
@@ -133,7 +133,6 @@ const parseViewName = (value) => {
   if (!name || name.length > 40) throw new AppError('View name must be 1 to 40 characters.', 400);
   return name;
 };
-const isManager = (user) => user.role !== USER_ROLES.MEMBER;
 
 /** People change their own views; managers also change the shared ones. */
 const requireOwnView = async (req) => {
@@ -182,13 +181,12 @@ export const boardController = {
   setTaskField: wrap(async (req, res) => {
     const id = requireId(req.params.id, 'task');
     const [task, column] = await Promise.all([
-      Task.findById(id).select('assignees project'),
+      Task.findById(id).select('assignees assignedContact parentTask project'),
       BoardColumn.findOne({ key: text(req.body?.key) })
     ]);
     if (!task) throw new AppError('Task not found.', 404);
     if (!column) throw new AppError('Column not found.', 404);
-    if (req.user.role === USER_ROLES.MEMBER &&
-        !task.assignees.some((assignee) => assignee.toString() === req.user._id.toString())) {
+    if (!canEdit(await taskAccess(req.user, task))) {
       throw new AppError('Access forbidden: You cannot edit this task.', 403);
     }
     if (column.project && String(column.project) !== String(task.project)) {
@@ -262,10 +260,13 @@ export const boardController = {
     if (anchorId && (String(anchorId) === id || !['before', 'after'].includes(side))) throw new AppError('Choose where to put the task.', 400);
     await ensurePositions();
     const [task, anchor] = await Promise.all([
-      Task.findById(id).select('position').lean(),
+      Task.findById(id).select('position assignees assignedContact parentTask project').lean(),
       anchorId ? Task.findById(requireId(anchorId, 'task')).select('position').lean() : null
     ]);
     if (!task) throw new AppError('Task not found.', 404);
+    if (![ACCESS.MANAGE, ACCESS.BOARD].includes(await taskAccess(req.user, task))) {
+      throw new AppError('You can only arrange boards you may edit.', 403);
+    }
     if (anchorId && !anchor) throw new AppError('The task beside it no longer exists. Refresh the board.', 404);
     if (changes.length) {
       await invoke(taskController.updateTask, { params: { id }, body: Object.fromEntries(changes), user: req.user });

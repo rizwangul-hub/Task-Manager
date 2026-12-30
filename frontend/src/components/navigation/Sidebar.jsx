@@ -25,17 +25,21 @@ export const Sidebar = ({
   isMobileOpen,
   onCloseMobile
 }) => {
-  const { canManageBoard } = useAuth();
+  const { canManageBoard, isAdmin } = useAuth();
+  const forManagers = (...items) => (canManageBoard() ? items : []);
 
   const navItems = [
-    { label: 'Dashboard', path: '/', icon: LayoutDashboard },
+    ...forManagers({ label: 'Dashboard', path: '/', icon: LayoutDashboard }),
     { label: 'My Work', path: '/my-work', icon: CheckSquare },
-    { label: 'WhatsApp Inbox', path: '/whatsapp-inbox', icon: Inbox },
-    ...(canManageBoard() ? [{ label: 'Workload', path: '/workload', icon: Users }, { label: 'Automations', path: '/automations', icon: Zap }] : []),
+    ...forManagers(
+      { label: 'WhatsApp Inbox', path: '/whatsapp-inbox', icon: Inbox },
+      { label: 'Workload', path: '/workload', icon: Users },
+      { label: 'Automations', path: '/automations', icon: Zap }
+    ),
     { label: 'Projects', path: '/projects', icon: FolderKanban },
-    { label: 'Contacts', path: '/contacts', icon: ContactRound },
+    ...(isAdmin ? [{ label: 'Contacts', path: '/contacts', icon: ContactRound }] : []),
     { label: 'Calendar', path: '/calendar', icon: Calendar },
-    { label: 'Reports', path: '/reports', icon: BarChart3 },
+    ...forManagers({ label: 'Reports', path: '/reports', icon: BarChart3 }),
     { label: 'Notifications', path: '/notifications', icon: Bell },
     { label: 'Settings', path: '/settings', icon: Settings },
   ];

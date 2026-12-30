@@ -80,7 +80,8 @@ export const AuthProvider = ({ children }) => {
       console.warn('Logout API warning:', err);
     } finally {
       apiClient.clearTokens();
-      setUser(null);
+      // A full load, so the next person on this computer does not see lists kept in memory
+      window.location.replace('/login');
     }
   }, []);
 
@@ -91,11 +92,18 @@ export const AuthProvider = ({ children }) => {
       const canEditTask = (task) => {
         if (canManageBoard()) return true;
         if (role !== 'Member' || !task) return false;
+        // The server says what a member may do with each task
+        if (task.access) return task.access === 'own' || task.access === 'board';
         const userId = user?._id?.toString();
         return Boolean(userId && task.assignees?.some((assignee) =>
           (assignee?._id || assignee)?.toString() === userId
         ));
       };
+
+      /** Titles, priority and new tasks: also members who may edit the whole board. */
+      const canEditBoardTask = (task) => canManageBoard() || task?.access === 'board';
+      const canEditBoard = (board) => canManageBoard() || Boolean(board && user && ((board.manager?._id || board.manager) === user._id ||
+        board.access?.some((entry) => entry.user === user._id && entry.level === 'edit')));
 
       return {
         user,
@@ -108,6 +116,8 @@ export const AuthProvider = ({ children }) => {
         checkSession,
         canManageBoard,
         canEditTask,
+        canEditBoardTask,
+        canEditBoard,
         isAuthenticated: Boolean(user),
         isAdmin: role === 'Admin',
         isManager: role === 'Manager',

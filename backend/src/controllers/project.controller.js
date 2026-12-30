@@ -1,5 +1,6 @@
-import { Project, PROJECT_STATUSES } from '../models/project.model.js';
-import { User, USER_ROLES } from '../models/user.model.js';
+import mongoose from 'mongoose';
+import { BOARD_LEVELS, Project, PROJECT_STATUSES } from '../models/project.model.js';
+import { normalizeUserRole, User, USER_ROLES } from '../models/user.model.js';
 import { notificationService } from '../services/notification.service.js';
 import { AppError } from '../middleware/errorHandler.js';
 
@@ -35,18 +36,19 @@ export const projectController = {
 
       // Search by name or description or projectKey
       if (req.query.search) {
-        const regex = new RegExp(req.query.search.trim(), 'i');
+        const regex = new RegExp(String(req.query.search).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
         query.$and = query.$and || [];
         query.$and.push({
           $or: [{ name: regex }, { projectKey: regex }, { description: regex }]
         });
       }
 
+      const people = req.user.role === USER_ROLES.MEMBER ? 'name role' : 'name email role';
       const [projects, total] = await Promise.all([
         Project.find(query)
-          .populate('manager', 'name email role')
-          .populate('members', 'name email role')
-          .populate('createdBy', 'name email')
+          .populate('manager', people)
+          .populate('members', people)
+          .populate('createdBy', people)
           .sort({ createdAt: -1 })
           .skip(skip)
           .limit(limit),
@@ -214,6 +216,7 @@ export const projectController = {
         const newMemberStrings = members.map((m) => m.toString());
         addedMembers = newMemberStrings.filter((m) => !prevMemberStrings.includes(m));
         project.members = members;
+        project.access = (project.access || []).filter((entry) => newMemberStrings.includes(entry.user.toString()));
       }
 
       await project.save();
@@ -232,6 +235,36 @@ export const projectController = {
         message: 'Project updated successfully.',
         data: { project: populated.toJSON() }
       });
+    } catch (error) {
+      next(error);
+    }
+  },
+
+  /**
+   * Choose which members see a board and what they may do. Admins and Managers always can.
+   * PUT /api/projects/:id/access
+   */
+  saveAccess: async (req, res, next) => {
+    const people = req.body?.people;
+    if (!Array.isArray(people) || people.length > 200 || !people.every((person) =>
+      mongoose.isValidObjectId(person?.user) && Object.values(BOARD_LEVELS).includes(person.level))) {
+      return next(new AppError('Choose people and what they may do.', 400));
+    }
+    try {
+      const project = await Project.findById(req.params.id);
+      if (!project) return next(new AppError('Project not found.', 404));
+      const levels = new Map(people.map(({ user, level }) => [String(user), level]));
+      const previous = (project.members || []).map(String);
+      const users = await User.find({ _id: { $in: [...levels.keys(), ...previous] } }).select('role isActive').lean();
+      const chosen = users.filter(({ _id, role, isActive }) => normalizeUserRole(role) === USER_ROLES.MEMBER &&
+        levels.has(String(_id)) && (isActive || previous.includes(String(_id))));
+      const managers = users.filter(({ _id, role }) => normalizeUserRole(role) !== USER_ROLES.MEMBER && previous.includes(String(_id)));
+      project.members = [...managers, ...chosen].map(({ _id }) => _id);
+      project.access = chosen.map(({ _id }) => ({ user: _id, level: levels.get(String(_id)) }));
+      await project.save();
+      const added = chosen.map(({ _id }) => String(_id)).filter((id) => !previous.includes(id));
+      if (added.length) await notificationService.notifyProjectMemberAdded(project, req.user, added);
+      res.status(200).json({ status: 'success', data: { members: project.members, access: project.access } });
     } catch (error) {
       next(error);
     }

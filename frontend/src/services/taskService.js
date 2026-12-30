@@ -89,8 +89,12 @@ export const taskService = {
     return apiClient.get(`/tasks/${taskId}/comments`);
   },
 
-  createComment: async (taskId, content) => {
-    return apiClient.post(`/tasks/${taskId}/comments`, { content });
+  createComment: async (taskId, content, parentComment = null) => {
+    return apiClient.post(`/tasks/${taskId}/comments`, parentComment ? { content, parentComment } : { content });
+  },
+
+  toggleCommentLike: async (taskId, commentId) => {
+    return apiClient.post(`/tasks/${taskId}/comments/${commentId}/like`);
   },
 
   deleteComment: async (taskId, commentId) => {

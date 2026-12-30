@@ -45,6 +45,7 @@ test('a member can only fill cells on their own tasks', async (t) => {
   const member = { _id: id(), role: 'Member' };
   const updates = [];
   let assignees = [id()];
+  t.mock.method(Contact, 'find', () => chain([]));
   t.mock.method(Task, 'findById', () => chain({ assignees, project: null }));
   t.mock.method(BoardColumn, 'findOne', async () => ({ key: 'custom_abcd', label: 'Cost', type: 'Number', options: [] }));
   t.mock.method(Task, 'updateOne', async (filter, update) => { updates.push(update); return { matchedCount: 0 }; });

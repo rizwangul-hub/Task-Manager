@@ -199,6 +199,10 @@ export const userController = {
         }
         const normalizedEmail = email.toLowerCase().trim();
         if (normalizedEmail !== user.email) {
+          // Tasks are matched to people by email, so members cannot take over an address
+          if (req.user.role === USER_ROLES.MEMBER) {
+            return next(new AppError('Ask an administrator to change your email address.', 403));
+          }
           const duplicate = await User.findOne({ email: normalizedEmail, _id: { $ne: user._id } });
           if (duplicate) {
             return next(new AppError('Email address is already in use by another account.', 409));
@@ -233,7 +237,7 @@ export const userController = {
    */
   resetPassword: async (req, res, next) => {
     const { id } = req.params;
-    const { newPassword } = req.body;
+    const { currentPassword, newPassword } = req.body;
 
     if (req.user._id.toString() !== id) {
       return next(new AppError('Access forbidden: You can only change your own password.', 403));
@@ -247,6 +251,10 @@ export const userController = {
       const user = await User.findById(id).select('+passwordHash');
       if (!user) {
         return next(new AppError('User not found.', 404));
+      }
+
+      if (typeof currentPassword !== 'string' || !await user.comparePassword(currentPassword)) {
+        return next(new AppError('Your current password is not correct.', 400));
       }
 
       user.passwordHash = await User.hashPassword(newPassword);

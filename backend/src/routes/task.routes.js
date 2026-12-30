@@ -65,6 +65,7 @@ router.get('/:id/activity', taskEventController.getTaskActivity);
 // 2. Task Comments
 router.get('/:id/comments', commentController.getComments);
 router.post('/:id/comments', commentController.createComment);
+router.post('/:id/comments/:commentId/like', commentController.toggleLike);
 router.delete('/:id/comments/:commentId', commentController.deleteComment);
 
 // 3. Task Attachments

@@ -32,12 +32,22 @@ export const webhookLimiter = rateLimit({
   }
 });
 
+/** Asking for a password email always answers "ok", so every request counts. */
+export const passwordLinkLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 6,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { status: 'error', statusCode: 429, message: 'Too many requests. Please wait 15 minutes and try again.' }
+});
+
 /**
  * Strict rate limiter for authentication routes to prevent brute-force attacks
  */
 export const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 20, // Max 20 login attempts per 15 min per IP
+  max: 20, // Max 20 failed login attempts per 15 min per IP; an office shares one address
+  skipSuccessfulRequests: true,
   standardHeaders: true,
   legacyHeaders: false,
   message: {

@@ -174,6 +174,17 @@ export const sendTaskNotificationEmail = async ({ to, subject, htmlContent, text
   }
 };
 
+const accountMail = ({ subject, lines, button, url, note }) => ({
+  subject,
+  text: [...lines, `${button}: ${url}`, note].join('\n\n'),
+  html: wrapInEmailLayout(
+    escapeHtml(subject),
+    `${lines.map((line) => `<p>${escapeHtml(line)}</p>`).join('')}
+      <a href="${escapeHtml(url)}" class="btn">${escapeHtml(button)}</a>
+      <p>${escapeHtml(note)}</p>`
+  )
+});
+
 const taskAlert = ({ subject, heading, line, quote, taskKey, actionUrl }) => {
   const cleanSubject = subject.replace(/[\r\n]+/g, ' ');
   return {
@@ -397,6 +408,18 @@ export const emailService = {
       );
       return { subject, text, html };
     },
+
+    invitation: ({ name, inviterName, url }) => accountMail({
+      subject: 'Your login for Task Manager',
+      lines: [`Hello ${name},`, `${inviterName} made a login for you. Choose your password to see your tasks and update them.`],
+      button: 'Choose password', url, note: 'This link works once, for 7 days.'
+    }),
+
+    passwordLink: ({ name, url, days }) => accountMail({
+      subject: 'Choose a new password',
+      lines: [`Hello ${name},`, 'Use this link to choose a new password for Task Manager.'],
+      button: 'Choose password', url, note: `This link works once, for ${days ? `${days} days` : '1 hour'}. If you did not ask for it, you can ignore this email.`
+    }),
 
     statusChanged: ({ taskTitle, taskKey, projectName, changerName, previousStatus, newStatus, actionUrl }) => taskAlert({
       subject: `[Status Update] ${taskKey}: Moved to ${newStatus}`,

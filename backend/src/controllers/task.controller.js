@@ -1,8 +1,9 @@
 import { Task, REMINDER_DAYS, TASK_STATUSES, TASK_PRIORITIES } from '../models/task.model.js';
+import { Comment } from '../models/comment.model.js';
 import mongoose from 'mongoose';
 import { getTaskStatuses, isKnownStatus, statusKeysIn, statusLabel } from '../models/taskStatus.model.js';
 import { Contact } from '../models/contact.model.js';
-import { Project } from '../models/project.model.js';
+import { BOARD_LEVELS, Project } from '../models/project.model.js';
 import { User, USER_ROLES } from '../models/user.model.js';
 import { TaskEvent, TASK_EVENT_ACTIONS } from '../models/taskEvent.model.js';
 import { notificationService } from '../services/notification.service.js';
@@ -15,6 +16,9 @@ import { notifyAssignedContact } from '../services/assignmentNotifier.service.js
 import { runAutomations } from '../services/automation.service.js';
 import { sendWhatsAppTaskNotification } from '../services/whatsappService.js';
 import { buildCsvString } from '../utils/csv.js';
+import {
+  ACCESS, assignedToMe, assigneeFields, boardLevel, canEdit, contactFields, contactIdsOf, isManager, taskAccess, visibleTasks
+} from '../services/access.service.js';
 import { ensurePositions } from '../services/taskOrder.service.js';
 import { startOfDay } from '../utils/day.js';
 import { AppError } from '../middleware/errorHandler.js';
@@ -37,13 +41,6 @@ const countSubitems = async (taskIds) => {
   return new Map(counts.map(({ _id, total, done }) => [_id.toString(), { total, done }]));
 };
 
-/** Tasks given to this login, or to the contact with the same email address. */
-const assignedToMe = async (user) => {
-  const email = user.email?.trim().toLowerCase();
-  const contacts = email ? await Contact.find({ email }).select('_id').lean() : [];
-  return { $or: [{ assignees: user._id }, { assignedContact: { $in: contacts.map(({ _id }) => _id) } }] };
-};
-
 /** The quick date choices of the board. */
 const dueFilterQuery = (choice, status) => {
   const today = startOfDay();
@@ -56,6 +53,9 @@ const dueFilterQuery = (choice, status) => {
     default: return {};
   }
 };
+
+/** What someone with "edit" on a board may change. Giving work to people stays with managers. */
+const BOARD_EDITOR_FIELDS = new Set(['title', 'description', 'status', 'priority', 'startDate', 'dueDate', 'groupTitle', 'reminderDays']);
 
 export const taskController = {
   /**
@@ -157,26 +157,16 @@ export const taskController = {
         query.$or.push({ dueDate: { $ne: null } }, { startDate: { $ne: null } });
       }
 
-      // Members can see tasks on their boards and tasks assigned directly to them.
-      if (req.user.role === USER_ROLES.MEMBER) {
-        const userProjects = await Project.find({
-          $or: [{ members: req.user._id }, { manager: req.user._id }]
-        }).select('_id');
-        const authorizedProjectIds = userProjects.map((p) => p._id.toString());
-
-        if (req.query.project) {
-          // If querying a specific project, user must belong to it; otherwise restrict strictly to their assigned tasks
-          const isAffiliated = authorizedProjectIds.includes(req.query.project.toString());
-          if (!isAffiliated) {
-            query.assignees = req.user._id;
-          }
-        } else {
-          // If no specific project filtered, restrict to affiliated projects OR tasks assigned to user
-          query.$and = query.$and || [];
-          query.$and.push({
-            $or: [{ assignees: req.user._id }, { project: { $in: authorizedProjectIds } }]
-          });
-        }
+      // Members can see tasks on their boards and tasks given to them.
+      const { filter, accessTo } = await visibleTasks(req.user);
+      let parentAccess = null;
+      if (filter && req.query.parent) {
+        // Whoever has a task also has its subitems
+        const parent = await Task.findById(req.query.parent).select('assignees assignedContact project').lean();
+        parentAccess = parent && accessTo(parent);
+        if (!parentAccess) return next(new AppError('Access denied: You are not authorized to view this task.', 403));
+      } else if (filter) {
+        query.$and = [...(query.$and || []), filter];
       }
 
       // Dynamic sorting
@@ -192,20 +182,31 @@ export const taskController = {
         Task.find(query)
           .populate('project', 'name projectKey status')
           .populate('creator', 'name email')
-          .populate('assignees', 'name email role phone whatsappNumber')
-          .populate('assignedContact', 'fullName whatsappNumber isActive')
+          .populate('assignees', assigneeFields(req.user))
+          .populate('assignedContact', contactFields(req.user))
           .sort(sort)
           .skip(skip)
           .limit(limit),
         Task.countDocuments(query)
       ]);
-      const subitems = topLevelOnly ? await countSubitems(tasks.map((t) => t._id)) : new Map();
+      const taskIds = tasks.map((t) => t._id);
+      const [subitems, commentCounts] = await Promise.all([
+        topLevelOnly ? countSubitems(taskIds) : Promise.resolve(new Map()),
+        taskIds.length
+          ? Comment.aggregate([
+              { $match: { task: { $in: taskIds } } },
+              { $group: { _id: '$task', count: { $sum: 1 } } }
+            ]).then((rows) => new Map(rows.map((r) => [r._id.toString(), r.count])))
+          : Promise.resolve(new Map())
+      ]);
 
       res.status(200).json({
         status: 'success',
         data: {
           tasks: tasks.map((t) => ({
             ...t.toJSON(),
+            access: canEdit(parentAccess) ? parentAccess : accessTo(t),
+            commentCount: commentCounts.get(t._id.toString()) || 0,
             ...(topLevelOnly ? { subitems: subitems.get(t._id.toString()) || { total: 0, done: 0 } } : {})
           })),
           pagination: {
@@ -230,34 +231,27 @@ export const taskController = {
       const task = await Task.findById(req.params.id)
         .populate('project', 'name projectKey status manager members')
         .populate('creator', 'name email')
-        .populate('assignees', 'name email role phone whatsappNumber')
-        .populate('assignedContact', 'fullName whatsappNumber email jobTitle isActive');
+        .populate('assignees', assigneeFields(req.user))
+        .populate('assignedContact', contactFields(req.user));
 
       if (!task) {
         return next(new AppError('Task not found.', 404));
       }
 
-      // Members must belong to the board or be assigned to the task.
-      if (req.user.role === USER_ROLES.MEMBER) {
-        const isAssignee = task.assignees.some((a) => (a._id || a).toString() === req.user._id.toString());
-        const isProjectMember =
-          task.project?.members?.some((m) => (m._id || m).toString() === req.user._id.toString()) ||
-          (task.project?.manager?._id || task.project?.manager)?.toString() === req.user._id.toString();
+      const access = await taskAccess(req.user, task);
+      if (!access) return next(new AppError('Access denied: You are not authorized to view this task.', 403));
 
-        if (!isAssignee && !isProjectMember) {
-          return next(new AppError('Access denied: You are not authorized to view this task.', 403));
-        }
-      }
-
-      const [whatsappNotifications, emailNotifications] = await Promise.all([
+      // The message history holds phone numbers and addresses
+      const [whatsappNotifications, emailNotifications] = access === ACCESS.MANAGE ? await Promise.all([
         taskAssignmentNotificationService.getForTask(task._id),
         taskAssignmentEmailService.getForTask(task._id)
-      ]);
+      ]) : [[], []];
       res.status(200).json({
         status: 'success',
         data: {
           task: {
             ...task.toJSON(),
+            access,
             whatsappNotifications: whatsappNotifications.map((entry) => entry.toJSON()),
             emailNotifications: emailNotifications.map((entry) => entry.toJSON())
           }
@@ -277,14 +271,7 @@ export const taskController = {
         .populate('project', 'manager members')
         .select('_id assignees');
       if (!task) return next(new AppError('Task not found.', 404));
-      if (req.user.role === USER_ROLES.MEMBER) {
-        const isAssignee = task.assignees.some((id) => id.toString() === req.user._id.toString());
-        const isProjectMember = task.project?.members?.some((id) => id.toString() === req.user._id.toString()) ||
-          task.project?.manager?.toString() === req.user._id.toString();
-        if (!isAssignee && !isProjectMember) {
-          return next(new AppError('Access denied: You are not authorized to view this task.', 403));
-        }
-      }
+      if (!isManager(req.user)) return next(new AppError('Access denied: Only managers can view the message history.', 403));
       const [notifications, emailNotifications] = await Promise.all([
         taskAssignmentNotificationService.getForTask(task._id),
         taskAssignmentEmailService.getForTask(task._id)
@@ -481,6 +468,7 @@ export const taskController = {
         if (parent.parentTask) return next(new AppError('A subitem cannot have its own subitems.', 400));
       }
       const projectId = parent ? parent.project : requestedProjectId;
+      const isMemberCreating = !isManager(req.user);
       const taskGroup = parent?.groupTitle || (typeof groupTitle === 'string' && groupTitle.trim().slice(0, 80));
 
       let project = null;
@@ -488,6 +476,17 @@ export const taskController = {
         project = await Project.findById(projectId);
         if (project && project.isArchived) {
           return next(new AppError('Target project has been archived.', 404));
+        }
+      }
+
+      if (isMemberCreating) {
+        if (boardLevel(req.user, project) !== BOARD_LEVELS.EDIT) {
+          return next(new AppError('You can only add tasks to boards you may edit.', 403));
+        }
+        const people = [...(Array.isArray(assignees) ? assignees : []), assignee].filter(Boolean);
+        if (people.some((person) => String(person) !== req.user._id.toString()) ||
+          (contactId && !(await contactIdsOf(req.user)).includes(String(contactId)))) {
+          return next(new AppError('Only managers can give tasks to other people.', 403));
         }
       }
 
@@ -586,20 +585,7 @@ export const taskController = {
         .populate('assignedContact', 'fullName whatsappNumber email jobTitle isActive');
 
       const taskPayload = populated.toJSON();
-      const getUserId = (userRef) => userRef?._id?.toString() || userRef?.toString();
-      const authorizedUserIds = new Set([
-        getUserId(populated.creator),
-        ...(populated.assignees || []).map(getUserId),
-        getUserId(populated.project?.manager),
-        ...(populated.project?.members || []).map(getUserId)
-      ].filter(Boolean));
-      if (socketService.getIO()) {
-        for (const userId of authorizedUserIds) {
-          socketService.emitUserEvent(userId, 'task:created', taskPayload);
-        }
-      } else {
-        console.warn(`[SOCKET_EMIT] Socket.IO is unavailable for created task ${populated.taskKey}.`);
-      }
+      await socketService.emitTask(populated, 'task:created', taskPayload);
 
       // Dispatch notifications to assignees
       if (populated.assignees && populated.assignees.length > 0) {
@@ -682,10 +668,13 @@ export const taskController = {
         return next(new AppError('Task not found.', 404));
       }
 
-      const isAssignee = task.assignees.some((a) => a.toString() === req.user._id.toString());
-      const canManageTask = req.user.role === USER_ROLES.ADMIN || req.user.role === USER_ROLES.MANAGER;
-      if (!canManageTask && !isAssignee) {
+      const access = await taskAccess(req.user, task);
+      if (!canEdit(access)) {
         return next(new AppError('Access forbidden: You cannot edit this task.', 403));
+      }
+      const canManageTask = access === ACCESS.MANAGE || access === ACCESS.BOARD;
+      if (access === ACCESS.BOARD && Object.keys(req.body).some((field) => !BOARD_EDITOR_FIELDS.has(field))) {
+        return next(new AppError('Only managers can give this task to someone else.', 403));
       }
 
       const prevStatus = task.status;
@@ -781,17 +770,15 @@ export const taskController = {
         const populated = await Task.findById(task._id)
           .populate('project', 'name projectKey manager')
           .populate('creator', 'name email')
-          .populate('assignees', 'name email role');
+          .populate('assignees', assigneeFields(req.user))
+          .populate('assignedContact', contactFields(req.user));
 
-        socketService.emitTaskUpdate(
-          (populated.assignees || []).map((assignee) => (assignee._id || assignee).toString()),
-          { type: 'UPDATED', task: populated.toJSON() }
-        );
+        await socketService.emitTask(populated, 'task:updated', { type: 'UPDATED', task: populated.toJSON() });
 
         return res.status(200).json({
           status: 'success',
           message: 'Task updated successfully.',
-          data: { task: populated.toJSON() }
+          data: { task: { ...populated.toJSON(), access } }
         });
       }
 
@@ -996,15 +983,15 @@ export const taskController = {
         }
       }
 
-      socketService.emitTaskUpdate(
-        (populated.assignees || []).map((a) => (a._id || a).toString()),
-        { type: 'UPDATED', task: populated.toJSON() }
-      );
+      await socketService.emitTask(populated, 'task:updated', { type: 'UPDATED', task: populated.toJSON() });
+      if (access === ACCESS.BOARD) {
+        await populated.populate([{ path: 'assignees', select: assigneeFields(req.user) }, { path: 'assignedContact', select: contactFields(req.user) }]);
+      }
 
       res.status(200).json({
         status: 'success',
         message: 'Task updated successfully.',
-        data: { task: populated.toJSON() }
+        data: { task: { ...populated.toJSON(), access } }
       });
     } catch (error) {
       next(error);
@@ -1029,10 +1016,7 @@ export const taskController = {
         return next(new AppError('Task not found.', 404));
       }
 
-      const isAssignee = task.assignees.some((a) => a.toString() === req.user._id.toString());
-      const canManageTask = req.user.role === USER_ROLES.ADMIN || req.user.role === USER_ROLES.MANAGER;
-
-      if (!canManageTask && !isAssignee) {
+      if (!canEdit(await taskAccess(req.user, task))) {
         return next(new AppError('Access forbidden: You cannot change status on this task.', 403));
       }
 
@@ -1054,10 +1038,7 @@ export const taskController = {
         });
 
         await notificationService.notifyTaskStatusChanged(task, req.user, prevStatus, status);
-        socketService.emitTaskUpdate(
-          (task.assignees || []).map((a) => a.toString()),
-          { type: 'STATUS_CHANGED', taskId: task._id, status }
-        );
+        await socketService.emitTask(task, 'task:updated', { type: 'STATUS_CHANGED', taskId: task._id, status });
         await runAutomations('status_changed', task, { actorId: req.user._id, value: status });
       }
 
@@ -1107,13 +1088,7 @@ export const taskController = {
         details: { isArchived }
       });
 
-      if (socketService.getIO()) {
-        socketService.emitTaskUpdate(
-          task.project?._id || task.project,
-          isArchived ? 'task:archived' : 'task:restored',
-          { _id: task._id, taskId: task._id, isArchived }
-        );
-      }
+      await socketService.emitTask(task, 'task:updated', { type: isArchived ? 'ARCHIVED' : 'RESTORED', taskId: task._id, isArchived });
 
       res.status(200).json({
         status: 'success',
@@ -1141,7 +1116,7 @@ export const taskController = {
 
       if (req.user.role === USER_ROLES.MEMBER) {
         projectQuery.$or = [{ members: req.user._id }, { manager: req.user._id }];
-        taskQuery.$or = [{ assignees: req.user._id }];
+        Object.assign(taskQuery, await assignedToMe(req.user));
       }
 
       const now = new Date();
@@ -1251,25 +1226,8 @@ export const taskController = {
         }
       }
 
-      // Role-based visibility scoping for non-admins (MANAGER, EMPLOYEE)
-      if (req.user.role === USER_ROLES.MEMBER) {
-        const userProjects = await Project.find({
-          $or: [{ members: req.user._id }, { manager: req.user._id }]
-        }).select('_id');
-        const authorizedProjectIds = userProjects.map((p) => p._id.toString());
-
-        if (req.query.project) {
-          const isAffiliated = authorizedProjectIds.includes(req.query.project.toString());
-          if (!isAffiliated) {
-            query.assignees = req.user._id;
-          }
-        } else {
-          query.$and = query.$and || [];
-          query.$and.push({
-            $or: [{ assignees: req.user._id }, { project: { $in: authorizedProjectIds } }]
-          });
-        }
-      }
+      const { filter } = await visibleTasks(req.user);
+      if (filter) query.$and = [...(query.$and || []), filter];
 
       const tasks = await Task.find(query)
         .populate('project', 'name projectKey')

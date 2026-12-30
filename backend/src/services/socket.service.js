@@ -5,7 +5,23 @@ import cookie from 'cookie';
 import { verifyAccessToken } from '../utils/token.js';
 import { env } from '../config/env.js';
 import { logger } from '../utils/logger.js';
-import { User } from '../models/user.model.js';
+import { User, USER_ROLES } from '../models/user.model.js';
+import { taskWatchers } from './access.service.js';
+
+const MANAGERS = 'managers';
+
+/** Live updates also reach members, who may not see phone numbers and addresses of others. */
+const withoutPrivateDetails = (payload) => {
+  const clean = (task) => ({
+    ...task,
+    ...(task.assignedContact?.fullName
+      ? { assignedContact: { _id: task.assignedContact._id, fullName: task.assignedContact.fullName, isActive: task.assignedContact.isActive } }
+      : {}),
+    assignees: (task.assignees || []).map((person) => (person?.name ? { _id: person._id, name: person.name, role: person.role } : person))
+  });
+  if (payload.task) return { ...payload, task: clean(payload.task) };
+  return payload.taskKey ? clean(payload) : payload;
+};
 
 let io = null;
 let redisClients = [];
@@ -97,12 +113,13 @@ export const socketService = {
       // Automatically join isolated user room
       socket.join(userRoom);
       socket.join(userId);
+      if (socket.user.role !== USER_ROLES.MEMBER) socket.join(MANAGERS);
       logger.info(`User connected to live socket: ${userId} (${socket.id})`);
 
       // Prevent unauthorized joining of other user rooms
       socket.on('join_room', (room) => {
         if (!room || typeof room !== 'string') return;
-        if (room.startsWith('user:') && room !== userRoom) {
+        if (room !== userRoom && room !== userId) {
           logger.warn(`User ${userId} attempted to join unauthorized room: ${room}`);
           return;
         }
@@ -153,30 +170,25 @@ export const socketService = {
     }
   },
 
-  /**
-   * Emit task change event to authorized users
-   * @param {Array<string>} userIds
-   * @param {Object} payload
-   */
-  emitTaskUpdate: (userIds = [], payload = {}) => {
-    if (!io || !Array.isArray(userIds)) return;
-    userIds.forEach((uid) => {
-      if (uid) {
-        try {
-          io.to(`user:${uid.toString()}`).emit('task:updated', payload);
-        } catch (err) {
-          logger.error(`Failed to emit task update to user ${uid}:`, err);
-        }
-      }
-    });
+  /** Tell everyone who can see a task: Admins, Managers and the people on the task or its board. */
+  emitTask: async (task, eventName, payload = {}) => {
+    if (!io || !task) return;
+    try {
+      const watchers = await taskWatchers(task);
+      io.to([MANAGERS, ...watchers.map((id) => `user:${id}`)]).emit(eventName, withoutPrivateDetails(payload));
+    } catch (err) {
+      logger.error(`Failed to emit ${eventName}:`, err);
+    }
   },
 
-  getIO: () => io,
+  /** End the open connections of a login that was turned off. */
+  disconnectUser: (userId) => io?.in(`user:${userId}`).disconnectSockets(true),
 
+  /** For Admins and Managers only: these messages hold WhatsApp texts and phone numbers. */
   broadcast: (eventName, payload) => {
     if (!io || !eventName) return;
     try {
-      io.emit(eventName, payload);
+      io.to(MANAGERS).emit(eventName, payload);
     } catch (err) {
       logger.error(`Failed to broadcast ${eventName}:`, err);
     }

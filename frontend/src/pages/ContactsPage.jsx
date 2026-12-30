@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ContactRound, Plus, Search, Pencil, UserX } from 'lucide-react';
+import { ContactRound, KeyRound, Plus, Search, Pencil, UserX } from 'lucide-react';
 import PageContainer from '../components/layout/PageContainer';
 import Button from '../components/ui/Button';
 import StatusBadge from '../components/ui/StatusBadge';
@@ -8,6 +8,7 @@ import LoadingState from '../components/ui/LoadingState';
 import ErrorState from '../components/ui/ErrorState';
 import ConfirmationDialog from '../components/ui/ConfirmationDialog';
 import ContactFormModal from '../components/contacts/ContactFormModal';
+import LoginModal from '../components/contacts/LoginModal';
 import { contactService } from '../services/contactService';
 import { useToast } from '../hooks/useToast';
 import { formatWhatsAppNumber } from '../utils/phone';
@@ -21,6 +22,7 @@ export const ContactsPage = () => {
   const [error, setError] = useState('');
   const [editingContact, setEditingContact] = useState(null);
   const [showForm, setShowForm] = useState(false);
+  const [loginContact, setLoginContact] = useState(null);
   const [deactivatingContact, setDeactivatingContact] = useState(null);
   const [deactivating, setDeactivating] = useState(false);
 
@@ -71,7 +73,7 @@ export const ContactsPage = () => {
   return (
     <PageContainer
       title="Contacts"
-      subtitle="Manage people who receive assigned work. Contacts do not need application accounts."
+      subtitle="People who get work. Give someone a login to let them see and update their own tasks."
       badge={<StatusBadge status="active" label={`${contacts.length} Contacts`} />}
       actions={<Button variant="primary" icon={Plus} onClick={() => { setEditingContact(null); setShowForm(true); }}>Add Contact</Button>}
     >
@@ -109,7 +111,7 @@ export const ContactsPage = () => {
         <div className="data-table-container">
           <table className="data-table" aria-label="Contact directory">
             <thead>
-              <tr><th>Name</th><th>WhatsApp</th><th>Email</th><th>Role</th><th>Status</th><th>Created</th><th>Updated</th><th>Actions</th></tr>
+              <tr><th>Name</th><th>WhatsApp</th><th>Email</th><th>Role</th><th>Status</th><th>Login</th><th>Updated</th><th>Actions</th></tr>
             </thead>
             <tbody>
               {contacts.map((contact) => (
@@ -119,11 +121,12 @@ export const ContactsPage = () => {
                   <td>{contact.email || '—'}</td>
                   <td>{contact.jobTitle || '—'}</td>
                   <td><StatusBadge status={contact.isActive ? 'active' : 'offline'} label={contact.isActive ? 'Active' : 'Inactive'} /></td>
-                  <td>{contact.createdAt ? new Date(contact.createdAt).toLocaleDateString() : '—'}</td>
+                  <td>{!contact.user ? '—' : !contact.user.isActive ? 'Off' : `${contact.user.role}${contact.user.lastLogin ? '' : ' (invited)'}`}</td>
                   <td>{contact.updatedAt ? new Date(contact.updatedAt).toLocaleDateString() : '—'}</td>
                   <td>
                     <div className="table-actions-btns">
                       <Button variant="secondary" size="sm" icon={Pencil} onClick={() => { setEditingContact(contact); setShowForm(true); }}>Edit</Button>
+                      {(contact.isActive || contact.user) && <Button variant="secondary" size="sm" icon={KeyRound} onClick={() => setLoginContact(contact)}>Login</Button>}
                       {contact.isActive && (
                         <Button variant="secondary" size="sm" icon={UserX} onClick={() => setDeactivatingContact(contact)}>Deactivate</Button>
                       )}
@@ -142,6 +145,14 @@ export const ContactsPage = () => {
         onClose={() => setShowForm(false)}
         onSaved={handleSaved}
       />
+      {loginContact && (
+        <LoginModal
+          key={loginContact._id}
+          contact={loginContact}
+          onClose={() => setLoginContact(null)}
+          onChanged={(saved) => setContacts((current) => current.map((item) => (item._id === saved._id ? saved : item)))}
+        />
+      )}
       <ConfirmationDialog
         isOpen={Boolean(deactivatingContact)}
         onClose={() => setDeactivatingContact(null)}

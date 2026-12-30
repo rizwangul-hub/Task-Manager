@@ -1,8 +1,10 @@
+import mongoose from 'mongoose';
 import { Task } from '../models/task.model.js';
 import { Comment } from '../models/comment.model.js';
 import { TaskEvent, TASK_EVENT_ACTIONS } from '../models/taskEvent.model.js';
 import { notificationService } from '../services/notification.service.js';
 import { USER_ROLES } from '../models/user.model.js';
+import { canEdit, taskAccess } from '../services/access.service.js';
 import { AppError } from '../middleware/errorHandler.js';
 
 export const commentController = {
@@ -14,26 +16,17 @@ export const commentController = {
     const { id } = req.params;
 
     try {
-      const task = await Task.findById(id).populate('project', 'manager members');
+      const task = await Task.findById(id).populate('project', 'manager members access');
       if (!task) {
         return next(new AppError('Task not found.', 404));
       }
 
-      // Check view permission: Non-admins must be assignee or project affiliate
-      if (req.user.role === USER_ROLES.MEMBER) {
-        const isAssignee = task.assignees?.some((a) => (a._id || a).toString() === req.user._id.toString());
-        const isProjectMember =
-          task.project?.members?.some((m) => (m._id || m).toString() === req.user._id.toString()) ||
-          (task.project?.manager?._id || task.project?.manager)?.toString() === req.user._id.toString();
-
-        if (!isAssignee && !isProjectMember) {
-          return next(new AppError('Access denied: You cannot view comments for this task.', 403));
-        }
-      }
+      if (!await taskAccess(req.user, task)) return next(new AppError('Access denied: You cannot view comments for this task.', 403));
 
       const comments = await Comment.find({ task: id })
         .sort({ createdAt: 1 })
-        .populate('author', 'name email role');
+        .populate('author', 'name role')
+        .populate('likes', 'name');
 
       res.status(200).json({
         status: 'success',
@@ -52,31 +45,39 @@ export const commentController = {
    */
   createComment: async (req, res, next) => {
     const { id } = req.params;
-    const { content } = req.body;
+    const { content, parentComment } = req.body;
 
     if (!content || !content.trim()) {
       return next(new AppError('Comment content cannot be empty.', 400));
     }
 
     try {
-      const task = await Task.findById(id).populate('project', 'manager members');
+      const task = await Task.findById(id).populate('project', 'manager members access');
       if (!task) {
         return next(new AppError('Task not found.', 404));
       }
 
-      // Check permission: Non-admins must have access to task
-      if (req.user.role === USER_ROLES.MEMBER) {
-        const isAssignee = task.assignees?.some((a) => (a._id || a).toString() === req.user._id.toString());
+      if (!canEdit(await taskAccess(req.user, task))) return next(new AppError('Access denied: You cannot comment on this task.', 403));
 
-        if (!isAssignee) {
-          return next(new AppError('Access denied: You cannot comment on this task.', 403));
+      let validParent = null;
+      let repliedTo = null;
+      if (parentComment) {
+        const parent = mongoose.isValidObjectId(parentComment)
+          ? await Comment.findOne({ _id: parentComment, task: task._id }).select('parentComment author')
+          : null;
+        if (!parent) {
+          return next(new AppError('Parent update not found on this task.', 404));
         }
+        // Replies stay one level deep
+        validParent = parent.parentComment || parent._id;
+        repliedTo = parent.author;
       }
 
       const comment = await Comment.create({
         task: task._id,
         author: req.user._id,
-        content: content.trim()
+        content: content.trim(),
+        parentComment: validParent
       });
 
       // Audit log event
@@ -92,7 +93,7 @@ export const commentController = {
       });
 
       // Dispatch notifications to assignees and creator
-      const mentioned = await notificationService.notifyTaskComment(task, req.user, content.trim());
+      const mentioned = await notificationService.notifyTaskComment(task, req.user, content.trim(), repliedTo);
 
       const populated = await Comment.findById(comment._id).populate('author', 'name email role');
 
@@ -131,7 +132,7 @@ export const commentController = {
 
       const task = await Task.findById(id);
 
-      await Comment.deleteOne({ _id: comment._id });
+      await Comment.deleteMany({ $or: [{ _id: comment._id }, { parentComment: comment._id }] });
 
       // Audit log event
       if (task) {
@@ -149,6 +150,40 @@ export const commentController = {
       res.status(200).json({
         status: 'success',
         message: 'Comment deleted successfully.'
+      });
+    } catch (error) {
+      next(error);
+    }
+  },
+
+  /**
+   * Toggle like on a task update/comment
+   * POST /api/tasks/:id/comments/:commentId/like
+   */
+  toggleLike: async (req, res, next) => {
+    const { id, commentId } = req.params;
+    try {
+      const task = await Task.findById(id).populate('project', 'manager members access');
+      if (!task) return next(new AppError('Task not found.', 404));
+      if (!await taskAccess(req.user, task)) return next(new AppError('Access denied.', 403));
+
+      const comment = await Comment.findOne({ _id: commentId, task: id });
+      if (!comment) return next(new AppError('Comment not found.', 404));
+
+      // One database step, so two people liking at once do not undo each other
+      const isLiked = comment.likes.some((user) => user.equals(req.user._id));
+      const saved = await Comment.findByIdAndUpdate(
+        commentId,
+        { [isLiked ? '$pull' : '$addToSet']: { likes: req.user._id } },
+        { new: true, timestamps: false }
+      ).populate('likes', 'name');
+
+      res.status(200).json({
+        status: 'success',
+        data: {
+          commentId: comment._id,
+          likes: saved?.likes || []
+        }
       });
     } catch (error) {
       next(error);

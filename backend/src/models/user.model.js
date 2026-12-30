@@ -82,6 +82,11 @@ const userSchema = new mongoose.Schema(
       type: Boolean,
       default: true
     },
+    // A one-time link to choose a password; see account.service.js
+    invitedAt: { type: Date, default: null },
+    passwordTokenHash: { type: String, select: false },
+    passwordTokenExpires: { type: Date, select: false },
+    passwordChangedAt: { type: Date, default: null },
     lastLogin: {
       type: Date,
       default: null
@@ -124,6 +129,7 @@ userSchema.pre('save', function (next) {
 // Indexes
 userSchema.index({ role: 1 });
 userSchema.index({ isActive: 1 });
+userSchema.index({ passwordTokenHash: 1 }, { sparse: true });
 userSchema.index({ phone: 1 }, { sparse: true });
 
 /**
@@ -150,6 +156,8 @@ userSchema.statics.hashPassword = async function (rawPassword) {
 userSchema.methods.toJSON = function () {
   const user = this.toObject();
   delete user.passwordHash;
+  delete user.passwordTokenHash;
+  delete user.passwordTokenExpires;
   delete user.__v;
   return user;
 };

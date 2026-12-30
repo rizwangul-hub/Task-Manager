@@ -4,6 +4,7 @@ import mongoose from 'mongoose';
 import { timeEntryController } from '../src/controllers/timeEntry.controller.js';
 import { timerController } from '../src/controllers/timer.controller.js';
 import { RunningTimer } from '../src/models/runningTimer.model.js';
+import { Contact } from '../src/models/contact.model.js';
 import { Task } from '../src/models/task.model.js';
 import { TaskEvent } from '../src/models/taskEvent.model.js';
 import { TimeEntry } from '../src/models/timeEntry.model.js';
@@ -74,6 +75,7 @@ test('a timer is kept when its time cannot be saved', async (t) => {
 test('members can only time their own tasks', async (t) => {
   const task = { _id: id(), title: 'Job', assignees: [id()] };
   setup(t, [task]);
+  t.mock.method(Contact, 'find', () => chain([]));
   await assert.rejects(call(timerController.startTimer, { params: { id: String(task._id) }, user: { _id: id(), role: 'Member' } }), /assigned to you/);
 });
 

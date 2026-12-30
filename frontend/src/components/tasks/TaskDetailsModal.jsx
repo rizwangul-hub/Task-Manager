@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import Modal from '../ui/Modal';
+import { createPortal } from 'react-dom';
 import Button from '../ui/Button';
 import LoadingState from '../ui/LoadingState';
 import EmptyState from '../ui/EmptyState';
@@ -38,7 +38,10 @@ import {
   ExternalLink,
   FolderKanban,
   AlertCircle,
-  X
+  X,
+  ThumbsUp,
+  CornerDownRight,
+  AtSign
 } from 'lucide-react';
 
 export const TaskDetailsModal = ({
@@ -47,7 +50,7 @@ export const TaskDetailsModal = ({
   taskId,
   onTaskUpdated,
   onTaskDeleted,
-  initialTab = 'overview'
+  initialTab = 'comments'
 }) => {
   const { user, canEditTask, canManageBoard } = useAuth();
   const canManage = canManageBoard();
@@ -95,6 +98,9 @@ export const TaskDetailsModal = ({
   const [loadingComments, setLoadingComments] = useState(false);
   const [newComment, setNewComment] = useState('');
   const [submittingComment, setSubmittingComment] = useState(false);
+  const [replyDrafts, setReplyDrafts] = useState({});
+  const [openReplyFor, setOpenReplyFor] = useState(null);
+  const [submittingReplyId, setSubmittingReplyId] = useState(null);
   const [teamMembers, setTeamMembers] = useState([]);
   const [previewImage, setPreviewImage] = useState(null);
 
@@ -229,17 +235,32 @@ export const TaskDetailsModal = ({
   useEffect(() => {
     if (isOpen && taskId) {
       loadTask();
+      loadComments();
       setActiveTab(initialTab);
+      setOpenReplyFor(null);
+      setReplyDrafts({});
     }
-  }, [isOpen, taskId, loadTask, initialTab]);
+  }, [isOpen, taskId, loadTask, loadComments, initialTab]);
+
+  // Close drawer on Escape
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        if (previewImage) setPreviewImage(null);
+        else onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, previewImage, onClose]);
 
   // Tab switch effect
   useEffect(() => {
     if (!isOpen || !taskId) return;
     if (activeTab === 'activity') loadActivity();
-    if (activeTab === 'comments') loadComments();
     if (activeTab === 'time') loadTimeEntries();
-  }, [activeTab, isOpen, taskId, loadActivity, loadComments, loadTimeEntries]);
+  }, [activeTab, isOpen, taskId, loadActivity, loadTimeEntries]);
 
   useEffect(() => {
     if (!isOpen || activeTab !== 'comments' || teamMembers.length) return;
@@ -283,6 +304,7 @@ export const TaskDetailsModal = ({
       const untold = (res.data.mentioned || []).filter((person) => !person.told).map((person) => person.name);
       if (untold.length) toast.info(`Posted, but ${untold.join(', ')} has no email in Contacts, so they were not told.`);
       else toast.success('Update posted.');
+      if (onTaskUpdated) onTaskUpdated();
       if (activeTab === 'activity') loadActivity();
     } catch (err) {
       toast.error(err.message || 'Failed to post comment.');
@@ -295,11 +317,43 @@ export const TaskDetailsModal = ({
   const handleDeleteComment = async (commentId) => {
     try {
       await taskService.deleteComment(taskId, commentId);
-      setComments((prev) => prev.filter((c) => c._id !== commentId));
-      toast.success('Comment deleted.');
+      setComments((prev) => prev.filter((c) => c._id !== commentId && c.parentComment !== commentId));
+      toast.success('Update deleted.');
+      if (onTaskUpdated) onTaskUpdated();
       if (activeTab === 'activity') loadActivity();
     } catch (err) {
-      toast.error(err.message || 'Failed to delete comment.');
+      toast.error(err.message || 'Failed to delete update.');
+    }
+  };
+
+  // Toggle Like on Update
+  const handleToggleLike = async (commentId) => {
+    try {
+      const res = await taskService.toggleCommentLike(taskId, commentId);
+      const likes = res.data?.likes || [];
+      setComments((prev) => prev.map((c) => (c._id === commentId ? { ...c, likes } : c)));
+    } catch (err) {
+      toast.error(err.message || 'Failed to update reaction.');
+    }
+  };
+
+  // Post Reply to an Update
+  const handleAddReply = async (e, parentId) => {
+    e.preventDefault();
+    const content = (replyDrafts[parentId] || '').trim();
+    if (!content) return;
+    setSubmittingReplyId(parentId);
+    try {
+      const res = await taskService.createComment(taskId, content, parentId);
+      setComments((prev) => [...prev, res.data.comment]);
+      setReplyDrafts((prev) => ({ ...prev, [parentId]: '' }));
+      setOpenReplyFor(null);
+      if (onTaskUpdated) onTaskUpdated();
+      if (activeTab === 'activity') loadActivity();
+    } catch (err) {
+      toast.error(err.message || 'Failed to post reply.');
+    } finally {
+      setSubmittingReplyId(null);
     }
   };
 
@@ -503,24 +557,73 @@ export const TaskDetailsModal = ({
   if (!isOpen) return null;
 
   const overdue = task && isTaskOverdue(task.dueDate, task.status);
+  const topLevelUpdates = comments.filter((c) => !c.parentComment).reverse();
+  const repliesByParent = comments.reduce((acc, c) => {
+    if (c.parentComment) {
+      const pid = c.parentComment.toString();
+      acc[pid] = acc[pid] || [];
+      acc[pid].push(c);
+    }
+    return acc;
+  }, {});
+  const initialsOf = (name = '') => name.split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]).join('').toUpperCase() || '?';
 
-  return (
-    <Modal
-      isOpen={isOpen}
-      onClose={onClose}
-      title={
-        task ? (
-          <div className="task-modal-header-title">
-            <span className="task-id-badge">{task.taskKey}</span>
-            <span className="task-modal-name">{task.title}</span>
+  return createPortal(
+    <div className="item-drawer-backdrop" onClick={onClose} role="presentation">
+      <aside
+        className="item-drawer task-details-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label={task ? `${task.title} details` : 'Task Details'}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <header className="item-drawer-header">
+          <div className="item-drawer-title-row">
+            <button
+              type="button"
+              className="item-drawer-close"
+              onClick={onClose}
+              aria-label="Close item panel"
+              title="Close (Esc)"
+            >
+              <X size={20} />
+            </button>
+            {task ? (
+              <div className="task-modal-header-title">
+                <h2 className="task-modal-name">{task.title}</h2>
+                <span className="task-id-badge">{task.taskKey}</span>
+              </div>
+            ) : (
+              <h2 className="task-modal-name">Item Details</h2>
+            )}
           </div>
-        ) : (
-          'Task Details'
-        )
-      }
-      maxWidth="780px"
-      className="task-details-modal"
-    >
+          {task && (
+            <div className="item-drawer-header-actions">
+              {(task.assignedContact?.fullName || task.assignees?.[0]?.name) && (
+                <span
+                  className="item-drawer-avatar"
+                  title={task.assignedContact?.fullName || task.assignees?.[0]?.name}
+                >
+                  {initialsOf(task.assignedContact?.fullName || task.assignees?.[0]?.name)}
+                </span>
+              )}
+              {canManage && (
+                <button
+                  type="button"
+                  className="task-modal-delete-btn"
+                  title="Delete this item"
+                  onClick={handleDeleteCurrentTask}
+                  disabled={deletingTask}
+                >
+                  <Trash2 size={14} />
+                  <span>{deletingTask ? 'Deleting...' : 'Delete'}</span>
+                </button>
+              )}
+            </div>
+          )}
+        </header>
+
+        <div className="item-drawer-body">
       {loadingTask && <LoadingState message="Loading task details..." />}
 
       {taskError && (
@@ -568,44 +671,26 @@ export const TaskDetailsModal = ({
                 <StatusOptions current={task.status} />
               </select>
             </div>
-
-            {canManage && (
-              <button
-                type="button"
-                className="task-modal-delete-btn"
-                title="Delete this task"
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '0.35rem',
-                  color: '#ef4444',
-                  background: '#fef2f2',
-                  border: '1px solid #fecaca',
-                  padding: '0.25rem 0.6rem',
-                  borderRadius: '4px',
-                  fontSize: '0.75rem',
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  marginLeft: 'auto'
-                }}
-                onClick={handleDeleteCurrentTask}
-                disabled={deletingTask}
-              >
-                <Trash2 size={13} />
-                <span>{deletingTask ? 'Deleting...' : 'Delete Task'}</span>
-              </button>
-            )}
           </div>
 
           {/* Navigation Tabs */}
-          <div className="task-modal-tabs">
+          <div className="task-modal-tabs item-drawer-tabs">
             <button
               type="button"
-              className={`modal-tab-btn ${activeTab === 'overview' ? 'active' : ''}`}
-              onClick={() => setActiveTab('overview')}
+              className={`modal-tab-btn ${activeTab === 'comments' ? 'active' : ''}`}
+              onClick={() => setActiveTab('comments')}
             >
-              <Info size={15} />
-              <span>Details</span>
+              <MessageSquare size={15} />
+              <span>Updates {comments.length > 0 ? `/ ${comments.length}` : ''}</span>
+            </button>
+
+            <button
+              type="button"
+              className={`modal-tab-btn ${activeTab === 'attachments' ? 'active' : ''}`}
+              onClick={() => setActiveTab('attachments')}
+            >
+              <Paperclip size={15} />
+              <span>Files {task.attachments?.length > 0 ? `(${task.attachments.length})` : ''}</span>
             </button>
 
             <button
@@ -619,20 +704,11 @@ export const TaskDetailsModal = ({
 
             <button
               type="button"
-              className={`modal-tab-btn ${activeTab === 'comments' ? 'active' : ''}`}
-              onClick={() => setActiveTab('comments')}
+              className={`modal-tab-btn ${activeTab === 'overview' ? 'active' : ''}`}
+              onClick={() => setActiveTab('overview')}
             >
-              <MessageSquare size={15} />
-              <span>Updates ({comments.length || 0})</span>
-            </button>
-
-            <button
-              type="button"
-              className={`modal-tab-btn ${activeTab === 'attachments' ? 'active' : ''}`}
-              onClick={() => setActiveTab('attachments')}
-            >
-              <Paperclip size={15} />
-              <span>Files ({task.attachments?.length || 0})</span>
+              <Info size={15} />
+              <span>Details</span>
             </button>
 
             <button
@@ -915,71 +991,41 @@ export const TaskDetailsModal = ({
             </div>
           )}
 
-          {/* Tab 3: Comments */}
+          {/* Tab 3: Updates */}
           {activeTab === 'comments' && (
-            <div className="tab-pane comments-pane">
-              {loadingComments && <LoadingState message="Loading discussion..." />}
-
-              {!loadingComments && (
-                <>
-                  <div className="comments-stream">
-                    {comments.length === 0 ? (
-                      <EmptyState
-                        icon={MessageSquare}
-                        title="No Discussion Yet"
-                        description="Start the conversation by posting an update or asking a question below."
-                      />
-                    ) : (
-                      comments.map((comment) => {
-                        const canDelete = canManage || comment.author?._id === user?._id;
-                        return (
-                          <div key={comment._id} className="comment-card">
-                            <div className="comment-header">
-                              <div className="comment-author-info">
-                                <span className="comment-author-name">{comment.author?.name}</span>
-                                <span className="comment-author-role">({comment.author?.role})</span>
-                                <span className="comment-date">{formatRelativeTime(comment.createdAt)}</span>
-                              </div>
-                              {canDelete && (
-                                <button
-                                  type="button"
-                                  className="icon-delete-btn"
-                                  onClick={() => handleDeleteComment(comment._id)}
-                                  title="Delete comment"
-                                >
-                                  <Trash2 size={14} />
-                                </button>
-                              )}
-                            </div>
-                            <p className="comment-body">{withMentions(comment.content)}</p>
-                          </div>
-                        );
-                      })
-                    )}
-                  </div>
-
-                  {/* Add Comment Form */}
-                  {canEditTask(task) && <form onSubmit={handleAddComment} className="comment-input-box">
-                    {mentionMatches.length > 0 && (
-                      <div className="mention-suggestions" role="listbox" aria-label="Mention a team member">
-                        {mentionMatches.map((member) => (
-                          <button type="button" key={member._id} onClick={() => insertMention(member)}>
-                            <span>{member.name}</span><small>{member.email}</small>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                    <textarea
-                      placeholder="Write an update. Type @ to mention someone..."
-                      value={newComment}
-                      onChange={(e) => setNewComment(e.target.value)}
-                      rows={3}
-                      className="comment-textarea"
-                      required
-                    />
-                    <div className="comment-actions">
+            <div className="tab-pane comments-pane item-updates-pane">
+              {canEditTask(task) && (
+                <form onSubmit={handleAddComment} className="comment-input-box item-update-composer">
+                  {mentionMatches.length > 0 && (
+                    <div className="mention-suggestions" role="listbox" aria-label="Mention a team member">
+                      {mentionMatches.map((member) => (
+                        <button type="button" key={member._id} onClick={() => insertMention(member)}>
+                          <span>{member.name}</span><small>{member.email}</small>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  <textarea
+                    placeholder="Write an update and mention others with @"
+                    value={newComment}
+                    onChange={(e) => setNewComment(e.target.value)}
+                    rows={2}
+                    className="comment-textarea"
+                    required
+                  />
+                  <div className="comment-actions">
+                    <div className="composer-tools">
+                      <button
+                        type="button"
+                        className="comment-upload-button"
+                        title="Mention someone"
+                        aria-label="Mention someone"
+                        onClick={() => setNewComment((v) => `${v}${v && !v.endsWith(' ') ? ' ' : ''}@`)}
+                      >
+                        <AtSign size={14} />
+                      </button>
                       <label className="comment-upload-button" title="Attach a file or image">
-                        <UploadCloud size={15} />
+                        <UploadCloud size={14} />
                         <span>{uploadingFile ? 'Uploading…' : 'Attach'}</span>
                         <input
                           type="file"
@@ -988,19 +1034,150 @@ export const TaskDetailsModal = ({
                           disabled={uploadingFile}
                         />
                       </label>
-                      <Button
-                        type="submit"
-                        variant="primary"
-                        size="sm"
-                        icon={Send}
-                        isLoading={submittingComment}
-                        disabled={!newComment.trim()}
-                      >
-                        Post Comment
-                      </Button>
                     </div>
-                  </form>}
-                </>
+                    <Button
+                      type="submit"
+                      variant="primary"
+                      size="sm"
+                      icon={Send}
+                      isLoading={submittingComment}
+                      disabled={!newComment.trim()}
+                    >
+                      Update
+                    </Button>
+                  </div>
+                </form>
+              )}
+
+              {loadingComments && <LoadingState message="Loading updates..." />}
+
+              {!loadingComments && (
+                <div className="comments-stream item-updates-stream">
+                  {topLevelUpdates.length === 0 ? (
+                    <EmptyState
+                      icon={MessageSquare}
+                      title="No updates yet"
+                      description="Share progress, mention teammates with @, or post compliance notes here."
+                    />
+                  ) : (
+                    topLevelUpdates.map((comment) => {
+                      const canDelete = canManage || comment.author?._id === user?._id;
+                      const likes = comment.likes || [];
+                      const isLiked = user?._id && likes.some((like) => (like._id || like) === user._id);
+                      const replies = repliesByParent[comment._id] || [];
+                      const replyText = replyDrafts[comment._id] || '';
+                      const isReplyOpen = openReplyFor === comment._id;
+
+                      return (
+                        <div key={comment._id} className="comment-card item-update-card">
+                          <div className="comment-header">
+                            <div className="comment-author-info">
+                              <span className="item-update-avatar">{initialsOf(comment.author?.name || 'U')}</span>
+                              <span className="comment-author-name">{comment.author?.name || 'User'}</span>
+                              {comment.author?.role && (
+                                <span className="item-role-chip">{comment.author.role}</span>
+                              )}
+                              <span className="comment-date">{formatRelativeTime(comment.createdAt)}</span>
+                            </div>
+                            {canDelete && (
+                              <button
+                                type="button"
+                                className="icon-delete-btn"
+                                onClick={() => handleDeleteComment(comment._id)}
+                                title="Delete update"
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            )}
+                          </div>
+
+                          <p className="comment-body">{withMentions(comment.content)}</p>
+
+                          <div className="item-update-actions">
+                            <button
+                              type="button"
+                              className={`item-update-action-btn ${isLiked ? 'is-liked' : ''}`}
+                              aria-pressed={Boolean(isLiked)}
+                              title={likes.map((like) => like.name).filter(Boolean).join(', ') || undefined}
+                              onClick={() => handleToggleLike(comment._id)}
+                            >
+                              <ThumbsUp size={14} />
+                              <span>{likes.length > 0 ? `Like (${likes.length})` : 'Like'}</span>
+                            </button>
+                            {canEditTask(task) && (
+                              <button
+                                type="button"
+                                className="item-update-action-btn"
+                                onClick={() => setOpenReplyFor((cur) => (cur === comment._id ? null : comment._id))}
+                              >
+                                <CornerDownRight size={14} />
+                                <span>Reply{replies.length > 0 ? ` (${replies.length})` : ''}</span>
+                              </button>
+                            )}
+                          </div>
+
+                          {replies.length > 0 && (
+                            <div className="item-replies-list">
+                              {replies.map((reply) => {
+                                const canDelReply = canManage || reply.author?._id === user?._id;
+                                return (
+                                  <div key={reply._id} className="item-reply-item">
+                                    <span className="item-reply-avatar">{initialsOf(reply.author?.name || 'U')}</span>
+                                    <div className="item-reply-content">
+                                      <div className="item-reply-meta">
+                                        <strong>{reply.author?.name || 'User'}</strong>
+                                        <span>{formatRelativeTime(reply.createdAt)}</span>
+                                        {canDelReply && (
+                                          <button
+                                            type="button"
+                                            className="icon-delete-btn"
+                                            onClick={() => handleDeleteComment(reply._id)}
+                                            title="Delete reply"
+                                          >
+                                            <Trash2 size={12} />
+                                          </button>
+                                        )}
+                                      </div>
+                                      <p>{withMentions(reply.content)}</p>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+
+                          {canEditTask(task) && isReplyOpen && (
+                            <form
+                              className="item-inline-reply-form"
+                              onSubmit={(e) => handleAddReply(e, comment._id)}
+                            >
+                              <span className="item-reply-avatar is-self">{initialsOf(user?.name || 'U')}</span>
+                              <input
+                                type="text"
+                                autoFocus
+                                aria-label={`Reply to ${comment.author?.name || 'this update'}`}
+                                placeholder="Write a reply and mention others with @"
+                                value={replyText}
+                                onChange={(e) => setReplyDrafts((prev) => ({ ...prev, [comment._id]: e.target.value }))}
+                                disabled={submittingReplyId === comment._id}
+                              />
+                              {replyText.trim() && (
+                                <Button
+                                  type="submit"
+                                  variant="primary"
+                                  size="sm"
+                                  isLoading={submittingReplyId === comment._id}
+                                >
+                                  Reply
+                                </Button>
+                              )}
+                            </form>
+                          )}
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
               )}
             </div>
           )}
@@ -1231,7 +1408,10 @@ export const TaskDetailsModal = ({
           <span>{previewImage.fileName}</span>
         </div>
       )}
-    </Modal>
+        </div>
+      </aside>
+    </div>,
+    document.body
   );
 };
 

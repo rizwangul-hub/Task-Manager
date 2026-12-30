@@ -2,6 +2,7 @@ import { Task } from '../models/task.model.js';
 import { TaskEvent, TASK_EVENT_ACTIONS } from '../models/taskEvent.model.js';
 import { USER_ROLES } from '../models/user.model.js';
 import { cloudinaryService } from '../services/cloudinary.service.js';
+import { canEdit, taskAccess } from '../services/access.service.js';
 import { AppError } from '../middleware/errorHandler.js';
 
 export const attachmentController = {
@@ -17,19 +18,12 @@ export const attachmentController = {
     }
 
     try {
-      const task = await Task.findById(id).populate('project', 'manager members name');
+      const task = await Task.findById(id).populate('project', 'manager members access name');
       if (!task) {
         return next(new AppError('Task not found.', 404));
       }
 
-      // Check authorization: Admins, or project/task affiliates for non-admins
-      if (req.user.role === USER_ROLES.MEMBER) {
-        const isAssignee = task.assignees?.some((a) => (a._id || a).toString() === req.user._id.toString());
-
-        if (!isAssignee) {
-          return next(new AppError('Access denied: You are not authorized to upload attachments to this task.', 403));
-        }
-      }
+      if (!canEdit(await taskAccess(req.user, task))) return next(new AppError('Access denied: You are not authorized to upload attachments to this task.', 403));
 
       // Verify Cloudinary configuration
       if (!cloudinaryService.isReady()) {
@@ -96,7 +90,7 @@ export const attachmentController = {
     const { id, attachmentId } = req.params;
 
     try {
-      const task = await Task.findById(id).populate('project', 'manager members');
+      const task = await Task.findById(id).populate('project', 'manager members access');
       if (!task) {
         return next(new AppError('Task not found.', 404));
       }

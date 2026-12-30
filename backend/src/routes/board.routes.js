@@ -18,7 +18,7 @@ router.post('/tasks/bulk', managers, boardController.bulkUpdate);
 router.get('/groups', boardController.getGroups);
 router.put('/groups', managers, boardController.saveGroups);
 router.put('/layout', managers, boardController.saveLayout);
-router.post('/tasks/:id/move', managers, boardController.moveTask);
+router.post('/tasks/:id/move', boardController.moveTask);
 router.get('/views', boardController.getViews);
 router.post('/views', boardController.createView);
 router.patch('/views/:id', boardController.updateView);

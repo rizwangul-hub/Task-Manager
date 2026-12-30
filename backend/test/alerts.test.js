@@ -93,8 +93,9 @@ test('a comment on a task without a board tells the right people once', async (t
 test('status and due date changes reach the login of the assigned contact, never the person who changed them', async (t) => {
   const sana = { _id: id(), name: 'Sana', email: 'sana@a.co' };
   const creator = { _id: id(), name: 'Creator' };
-  const task = { _id: id(), taskKey: 'T-1', title: 'Job', assignees: [], creator, assignedContact: { fullName: 'Sana', email: 'sana@a.co' } };
+  const task = { _id: id(), taskKey: 'T-1', title: 'Job', assignees: [], creator, assignedContact: { _id: id(), fullName: 'Sana' } };
   const { sent } = commentSetup(t, { task, users: [sana] });
+  t.mock.method(Contact, 'findById', () => chain({ email: 'sana@a.co', user: null }));
   await notificationService.notifyTaskStatusChanged(task, creator, 'To Do', 'Done');
   await notificationService.notifyTaskDueDateChanged(task, creator, null);
   await notificationService.notifyTaskDueDateChanged(task, sana, new Date('2027-01-05'));

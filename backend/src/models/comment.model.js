@@ -18,6 +18,17 @@ const commentSchema = new mongoose.Schema(
       trim: true,
       maxlength: [5000, 'Comment content cannot exceed 5000 characters']
     },
+    parentComment: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Comment',
+      default: null
+    },
+    likes: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'User'
+      }
+    ],
     attachments: [
       {
         url: String,

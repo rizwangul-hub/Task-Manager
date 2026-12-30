@@ -8,6 +8,9 @@ export const PROJECT_STATUSES = {
   CANCELLED: 'Cancelled'
 };
 
+/** What a member may do on a board: only look, change their own tasks, or change every task. */
+export const BOARD_LEVELS = { VIEW: 'view', OWN: 'own', EDIT: 'edit' };
+
 const projectSchema = new mongoose.Schema(
   {
     name: {
@@ -55,6 +58,14 @@ const projectSchema = new mongoose.Schema(
       {
         type: mongoose.Schema.Types.ObjectId,
         ref: 'User'
+      }
+    ],
+    // A member without a row here has the level "own"
+    access: [
+      {
+        _id: false,
+        user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+        level: { type: String, enum: Object.values(BOARD_LEVELS), required: true }
       }
     ],
     createdBy: {

@@ -50,6 +50,7 @@ const TaskBoard = ({
   onToggleColumn,
   onOpenDetails,
   onUpdateTask,
+  canAdd,
   onQuickCreate,
   onDeleteTask,
   selectedProjectId,
@@ -75,7 +76,7 @@ const TaskBoard = ({
 }) => {
   const { drag, begin } = useBoardDrag();
   const boardRef = useRef(null);
-  const { canManageBoard, canEditTask } = useAuth();
+  const { canManageBoard, canEditTask, canEditBoardTask } = useAuth();
   const canManage = canManageBoard();
   const statuses = useStatuses();
   const [statusesOpen, setStatusesOpen] = useState(false);
@@ -449,7 +450,7 @@ const TaskBoard = ({
     switch (key) {
       case 'assignees': return renderAssignee(task);
       case 'status': return renderStatus(task);
-      case 'priority': return <td className="board-priority-cell"><select className={`board-priority priority-${(task.priority || 'Medium').toLowerCase()}`} aria-label={`Priority of ${task.title}`} value={task.priority || 'Medium'} disabled={!canManage} onChange={(event) => void onUpdateTask(task, { priority: event.target.value })}>{PRIORITY_OPTIONS.map((option) => <option key={option}>{option}</option>)}</select></td>;
+      case 'priority': return <td className="board-priority-cell"><select className={`board-priority priority-${(task.priority || 'Medium').toLowerCase()}`} aria-label={`Priority of ${task.title}`} value={task.priority || 'Medium'} disabled={!canEditBoardTask(task)} onChange={(event) => void onUpdateTask(task, { priority: event.target.value })}>{PRIORITY_OPTIONS.map((option) => <option key={option}>{option}</option>)}</select></td>;
       case 'dueDate': return <td><label className="board-date-cell"><CalendarDays size={14} /><input type="date" aria-label={`Due date for ${task.title}`} value={task.dueDate ? task.dueDate.slice(0, 10) : ''} disabled={!canEditTask(task)} onChange={(event) => void onUpdateTask(task, { dueDate: event.target.value || null })} /></label></td>;
       case 'timeSpent': return <td><TaskTimer task={task} disabled={!canEditTask(task)} /></td>;
       case 'files': return <td><FilesCell task={task} disabled={!canEditTask(task)} onOpen={() => onOpenDetails(task, 'attachments')} onAdded={onFileAdded} /></td>;
@@ -553,7 +554,7 @@ const TaskBoard = ({
                       ? <button type="button" className="board-group-name" title="Rename group" onClick={() => renameGroup(groupTitle)}>{groupTitle}</button>
                       : groupBy === 'status' ? statusOf(groupTitle).label : groupTitle}
                   </h3>
-                  <span className="board-group-count">{groupTasks.length} {groupTasks.length === 1 ? 'task' : 'tasks'}</span>
+                  <span className="board-group-count">{groupTasks.length} {groupTasks.length === 1 ? 'Item' : 'Items'}</span>
                   {canManage && groupBy === 'groupTitle' && (
                     <GroupMenu
                       title={groupTitle}
@@ -590,7 +591,7 @@ const TaskBoard = ({
                             const allSelected = ids.every((id) => selectedTaskIds.includes(id));
                             setSelectedTaskIds((selected) => allSelected ? selected.filter((id) => !ids.includes(id)) : [...new Set([...selected, ...ids])]);
                           }} /></th>
-                          <th className="board-task-column">Task{canManage && <span className="board-column-resizer" title="Drag to change the width" onPointerDown={(event) => beginResize(event, 'title')} />}</th>
+                          <th className="board-task-column">Item{canManage && <span className="board-column-resizer" title="Drag to change the width" onPointerDown={(event) => beginResize(event, 'title')} />}</th>
                           {shownColumns.map(({ key, label }) => (
                             <th
                               key={key}
@@ -652,7 +653,7 @@ const TaskBoard = ({
                                       {task.subitems?.total > 0 && `${task.subitems.done}/${task.subitems.total}`}
                                     </button>
                                   )}
-                                  {editingTaskId === task._id && canManage ? (
+                                  {editingTaskId === task._id && canEditBoardTask(task) ? (
                                     <input
                                       autoFocus
                                       className="board-inline-title"
@@ -670,18 +671,24 @@ const TaskBoard = ({
                                       type="button"
                                       className="board-task-title"
                                       onClick={() => {
-                                        if (canManage) {
+                                        if (canEditBoardTask(task)) {
                                           setEditingTaskId(task._id);
                                           setEditingTitle(task.title);
                                         } else {
-                                          onOpenDetails(task, 'overview');
+                                          onOpenDetails(task);
                                         }
                                       }}
-                                      title={canManage ? 'Click to edit task title' : 'Open task details'}
+                                      title={canEditBoardTask(task) ? 'Click to edit task title' : 'Open task details'}
                                     >{task.title}</button>
                                   )}
-                                  <button type="button" className="board-updates-button" title="Open task updates" onClick={() => onOpenDetails(task, 'comments')}>
-                                    <MessageSquare size={15} />
+                                  <button
+                                    type="button"
+                                    className={`board-updates-button ${task.commentCount > 0 ? 'has-updates' : ''}`}
+                                    title={task.commentCount > 0 ? `${task.commentCount} updates` : 'Start conversation'}
+                                    onClick={() => onOpenDetails(task, 'comments')}
+                                  >
+                                    <MessageSquare size={16} />
+                                    {task.commentCount > 0 && <span className="board-updates-count">{task.commentCount}</span>}
                                   </button>
                                   {canManage && onDeleteTask && (
                                     <button
@@ -745,9 +752,9 @@ const TaskBoard = ({
                         )}
                       </tbody>
                     </table>
-                    {canManage && quickCreateGroup !== groupTitle && (
+                    {canAdd && quickCreateGroup !== groupTitle && (
                       <button type="button" className="board-add-task-row" onClick={() => startQuickCreate(groupTitle)}>
-                        <Plus size={15} /> Add task
+                        <Plus size={15} /> Add item
                       </button>
                     )}
                     <BoardGroupSummary tasks={groupTasks} columns={customColumns.filter(({ key }) => isColumnShown(key, visibleCols))} allColumns={customColumns} />
@@ -756,7 +763,7 @@ const TaskBoard = ({
               </section>
             );
           })}
-          {canManage && groups.length === 0 && (
+          {canAdd && groups.length === 0 && (
             <form
               className="board-empty-create"
               onSubmit={async (event) => {

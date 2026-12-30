@@ -43,6 +43,16 @@ export const contactService = {
     return apiClient.put(`/contacts/${id}`, data);
   },
 
+  giveLogin: async (id, data) => {
+    contactService.invalidateCache();
+    return apiClient.post(`/contacts/${id}/login`, data);
+  },
+
+  updateLogin: async (id, data) => {
+    contactService.invalidateCache();
+    return apiClient.patch(`/contacts/${id}/login`, data);
+  },
+
   deactivateContact: async (id) => {
     contactService.invalidateCache();
     return apiClient.delete(`/contacts/${id}`);

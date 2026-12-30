@@ -267,7 +267,6 @@ export const MyWorkPage = () => {
                       <span className="task-key-tag">{task.taskKey}</span>
                       <div className="card-badges">
                         <StatusBadge status={task.priority} size="sm" />
-                        <StatusBadge status={task.status} size="sm" />
                       </div>
                     </div>
 
@@ -279,7 +278,7 @@ export const MyWorkPage = () => {
                     <div className="card-meta-row">
                       <div className="card-meta-item">
                         <FolderKanban size={14} />
-                        <span>{task.project?.name || 'Assigned Project'}</span>
+                        <span>{task.project?.name || 'No board'}</span>
                       </div>
 
                       {task.dueDate && (
@@ -297,7 +296,8 @@ export const MyWorkPage = () => {
                         </label>
                         <select
                           id={`status-select-${task._id}`}
-                          className="status-dropdown-sm"
+                          className={`status-dropdown-sm board-label-select status-color-${statusOf(task.status).color}`}
+                          disabled={!canEditTask(task)}
                           value={task.status}
                           onChange={(e) => handleStatusChange(task._id, e.target.value)}
                         >
@@ -310,7 +310,7 @@ export const MyWorkPage = () => {
                         variant="secondary"
                         onClick={() => handleOpenDetails(task)}
                       >
-                        <Eye size={14} /> View Details
+                        <Eye size={14} /> Open
                       </Button>
                     </div>
                   </div>

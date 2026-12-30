@@ -20,6 +20,9 @@ router.get('/:id', projectController.getProjectById);
 // Update project (Admin or project manager)
 router.put('/:id', authorize(USER_ROLES.ADMIN, USER_ROLES.MANAGER), projectController.updateProject);
 
+// Who sees a board
+router.put('/:id/access', authorize(USER_ROLES.ADMIN, USER_ROLES.MANAGER), projectController.saveAccess);
+
 // Archive or restore project (Admin or Manager)
 router.patch('/:id/archive', authorize(USER_ROLES.ADMIN, USER_ROLES.MANAGER), projectController.archiveProject);
 router.delete('/:id', authorize(USER_ROLES.ADMIN, USER_ROLES.MANAGER), projectController.deleteProject);

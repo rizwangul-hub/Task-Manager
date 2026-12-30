@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import { connectDB } from '../config/db.js';
 import { verifyAccessToken } from '../utils/token.js';
 import { User, normalizeUserRole } from '../models/user.model.js';
+import { isSessionOutdated } from '../services/account.service.js';
 import { AppError } from './errorHandler.js';
 import { logger } from '../utils/logger.js';
 
@@ -64,6 +65,10 @@ export const authenticate = async (req, res, next) => {
 
     if (!user.isActive) {
       return next(new AppError('Your account has been deactivated. Contact an administrator.', 403));
+    }
+
+    if (isSessionOutdated(user, decoded)) {
+      return next(new AppError('Your password was changed. Please log in again.', 401));
     }
 
     req.user = user;

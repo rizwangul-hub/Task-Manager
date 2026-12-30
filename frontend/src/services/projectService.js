@@ -50,6 +50,11 @@ export const projectService = {
     return apiClient.put(`/projects/${id}`, projectData);
   },
 
+  saveAccess: async (id, people) => {
+    projectService.invalidateCache();
+    return apiClient.put(`/projects/${id}/access`, { people });
+  },
+
   archiveProject: async (id, isArchived) => {
     projectService.invalidateCache();
     return apiClient.patch(`/projects/${id}/archive`, { isArchived });

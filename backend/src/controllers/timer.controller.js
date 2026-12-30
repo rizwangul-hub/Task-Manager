@@ -2,7 +2,7 @@ import mongoose from 'mongoose';
 import { AppError } from '../middleware/errorHandler.js';
 import { RunningTimer } from '../models/runningTimer.model.js';
 import { Task } from '../models/task.model.js';
-import { USER_ROLES } from '../models/user.model.js';
+import { canEdit, taskAccess } from '../services/access.service.js';
 import { logTime } from '../services/timeLog.service.js';
 
 const MAX_MINUTES = 1440;
@@ -45,10 +45,9 @@ export const timerController = {
   startTimer: wrap(async (req, res) => {
     const { id } = req.params;
     if (!mongoose.isValidObjectId(id)) throw new AppError('Invalid task ID.', 400);
-    const task = await Task.findById(id).select('title taskKey assignees isArchived').lean();
+    const task = await Task.findById(id).select('title taskKey assignees assignedContact project parentTask isArchived').lean();
     if (!task || task.isArchived) throw new AppError('Task not found.', 404);
-    if (req.user.role === USER_ROLES.MEMBER &&
-      !task.assignees?.some((assignee) => assignee.toString() === req.user._id.toString())) {
+    if (!canEdit(await taskAccess(req.user, task))) {
       throw new AppError('You can only time tasks assigned to you.', 403);
     }
     const running = await RunningTimer.findOne({ user: req.user._id }).lean();

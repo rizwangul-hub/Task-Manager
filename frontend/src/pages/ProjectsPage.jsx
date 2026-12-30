@@ -8,6 +8,7 @@ import StatusBadge from '../components/ui/StatusBadge';
 import EmptyState from '../components/ui/EmptyState';
 import LoadingState from '../components/ui/LoadingState';
 import ErrorState from '../components/ui/ErrorState';
+import BoardAccessModal from '../components/tasks/BoardAccessModal';
 import { projectService } from '../services/projectService';
 import { useAuth } from '../hooks/useAuth';
 import { useToast } from '../hooks/useToast';
@@ -19,7 +20,8 @@ import {
   User,
   Edit2,
   Archive,
-  RotateCcw
+  RotateCcw,
+  Users
 } from 'lucide-react';
 
 export const ProjectsPage = () => {
@@ -39,6 +41,7 @@ export const ProjectsPage = () => {
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [selectedProject, setSelectedProject] = useState(null);
   const [archiveTargetProject, setArchiveTargetProject] = useState(null);
+  const [accessBoard, setAccessBoard] = useState(null);
   const [submitting, setSubmitting] = useState(false);
 
   // Form fields
@@ -283,6 +286,7 @@ export const ProjectsPage = () => {
                     >
                       Edit
                     </Button>
+                    <Button variant="outline" size="sm" icon={Users} onClick={() => setAccessBoard(project)}>People</Button>
                     <Button
                       variant="ghost"
                       size="sm"
@@ -444,6 +448,8 @@ export const ProjectsPage = () => {
           </div>
         </form>
       </Modal>}
+
+      {accessBoard && <BoardAccessModal board={accessBoard} onClose={() => setAccessBoard(null)} onSaved={fetchProjects} />}
 
       {/* Archive / Restore Confirmation Dialog */}
       {canManage && <ConfirmationDialog

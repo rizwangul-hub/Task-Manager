@@ -53,6 +53,12 @@ const contactSchema = new mongoose.Schema(
       default: '',
       maxlength: [2000, 'Notes cannot exceed 2000 characters']
     },
+    // The login of this person, when they have one
+    user: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null
+    },
     // Group messages from a boss may create tasks without review.
     isBoss: {
       type: Boolean,
@@ -68,6 +74,7 @@ const contactSchema = new mongoose.Schema(
 
 contactSchema.index({ whatsappNumber: 1 }, { unique: true });
 contactSchema.index({ fullName: 1, isActive: 1 });
+contactSchema.index({ user: 1 });
 
 contactSchema.methods.toJSON = function () {
   const contact = this.toObject();

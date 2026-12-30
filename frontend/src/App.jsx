@@ -21,7 +21,16 @@ import ContactsPage from './pages/ContactsPage';
 import AutomationsPage from './pages/AutomationsPage';
 import WorkloadPage from './pages/WorkloadPage';
 import WhatsAppInboxPage from './pages/WhatsAppInboxPage';
+import MySettingsPage from './pages/MySettingsPage';
+import { ForgotPasswordPage, SetPasswordPage } from './pages/SetPasswordPage';
+import { useAuth } from './hooks/useAuth';
 import { Navigate } from 'react-router-dom';
+
+const MANAGERS = ['Admin', 'Manager'];
+const managersOnly = (page, roles = MANAGERS) => <ProtectedRoute allowedRoles={roles}>{page}</ProtectedRoute>;
+
+/** Members get their own version of a page. */
+const ByRole = ({ member, manager }) => (useAuth().isEmployee ? member : manager);
 
 function App() {
   return (
@@ -33,6 +42,8 @@ function App() {
             <Routes>
               {/* Public authentication route */}
               <Route path="/login" element={<LoginPage />} />
+              <Route path="/set-password" element={<SetPasswordPage />} />
+              <Route path="/forgot-password" element={<ForgotPasswordPage />} />
               <Route path="/unauthorized" element={<UnauthorizedPage />} />
 
               {/* Protected Application Workspace */}
@@ -44,19 +55,19 @@ function App() {
                   </ProtectedRoute>
                 }
               >
-                <Route index element={<DashboardPage />} />
+                <Route index element={<ByRole member={<Navigate to="/my-work" replace />} manager={<DashboardPage />} />} />
                 <Route path="my-work" element={<MyWorkPage />} />
                 <Route path="all-tasks" element={<AllTasksPage />} />
-                <Route path="whatsapp-inbox" element={<WhatsAppInboxPage />} />
+                <Route path="whatsapp-inbox" element={managersOnly(<WhatsAppInboxPage />)} />
                 <Route path="projects" element={<ProjectsPage />} />
-                <Route path="automations" element={<AutomationsPage />} />
-                <Route path="workload" element={<WorkloadPage />} />
-                <Route path="contacts" element={<ContactsPage />} />
+                <Route path="automations" element={managersOnly(<AutomationsPage />)} />
+                <Route path="workload" element={managersOnly(<WorkloadPage />)} />
+                <Route path="contacts" element={managersOnly(<ContactsPage />, ['Admin'])} />
                 <Route path="calendar" element={<CalendarPage />} />
                 <Route path="team" element={<Navigate to="/all-tasks" replace />} />
-                <Route path="reports" element={<ReportsPage />} />
+                <Route path="reports" element={managersOnly(<ReportsPage />)} />
                 <Route path="notifications" element={<NotificationsPage />} />
-                <Route path="settings" element={<SettingsPage />} />
+                <Route path="settings" element={<ByRole member={<MySettingsPage />} manager={<SettingsPage />} />} />
                 <Route path="*" element={<NotFoundPage />} />
               </Route>
             </Routes>

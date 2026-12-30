@@ -50,10 +50,6 @@ export const userService = {
   setUserStatus: async (id, isActive) => {
     userService.invalidateCache();
     return apiClient.patch(`/users/${id}/status`, { isActive });
-  },
-
-  resetPassword: async (id, newPassword) => {
-    return apiClient.post(`/users/${id}/reset-password`, { newPassword });
   }
 };
 
