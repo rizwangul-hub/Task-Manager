@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { PanelLeft, Plus } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
@@ -20,6 +20,10 @@ const BoardList = ({ onNavigate }) => {
   const [name, setName] = useState(null);
   const [saving, setSaving] = useState(false);
   const current = location.pathname === '/all-tasks' ? searchParams.get('board') || '' : null;
+
+  const listRef = useRef(null);
+  // The list scrolls by itself, so bring the open board into view
+  useEffect(() => { listRef.current?.querySelector('.active')?.scrollIntoView({ block: 'nearest' }); }, [current, boards.length]);
 
   const load = useCallback(() => projectService.getProjects({ limit: 100 })
     .then((res) => setBoards(res.data.projects || []))
@@ -68,7 +72,7 @@ const BoardList = ({ onNavigate }) => {
           />
         </form>
       )}
-      <ul>
+      <ul ref={listRef}>
         {[{ _id: '', name: 'All boards' }, ...boards].map((board) => (
           <li key={board._id || 'all'}>
             <Link

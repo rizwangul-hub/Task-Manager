@@ -42,7 +42,7 @@ h1, h2, h3, .page-title { font-family: var(--font-title); }
 .user-avatar-btn { border-color: transparent; background: transparent; }
 
 /* Left menu */
-.sidebar-nav { padding: 10px; }
+.sidebar-nav { padding: 10px; scrollbar-width: thin; }
 .sidebar-heading { display: flex; align-items: center; justify-content: space-between; min-height: 32px; padding: 0 6px 6px 10px; color: var(--text-muted); font-size: 14px; }
 .app-sidebar.collapsed .sidebar-heading { justify-content: center; padding: 0 0 6px; }
 .sidebar-collapse-btn { border: 0; color: var(--text-muted); }
@@ -53,11 +53,12 @@ h1, h2, h3, .page-title { font-family: var(--font-title); }
 .nav-link:hover, .board-list a:hover { background: var(--bg-hover); color: var(--text-main); }
 .nav-link.active, .board-list a.active { border-left: 0; background: var(--primary-subtle); color: var(--text-main); font-weight: 400; }
 .app-sidebar.collapsed .nav-link { justify-content: center; }
-.board-list { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border-light); }
+.board-list { margin-bottom: 10px; padding-bottom: 10px; border-bottom: 1px solid var(--border-light); }
 .board-list header { display: flex; align-items: center; justify-content: space-between; padding: 0 4px 6px 10px; font-size: 14px; font-weight: 600; }
 .board-list header button { display: inline-flex; padding: 5px; border: 0; border-radius: 4px; background: transparent; cursor: pointer; }
 .board-list header button:hover { background: var(--bg-hover); }
-.board-list ul { list-style: none; }
+/* Many boards scroll by themselves, so the pages below stay in reach */
+.board-list ul { max-height: 45vh; overflow-y: auto; scrollbar-width: thin; list-style: none; }
 .board-list a span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .board-list input { width: 100%; margin-bottom: 6px; padding: 7px 10px; border: 1px solid var(--primary); border-radius: 4px; font: inherit; font-size: 14px; }
 

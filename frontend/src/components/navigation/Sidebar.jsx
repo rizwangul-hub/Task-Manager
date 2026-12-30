@@ -74,6 +74,7 @@ export const Sidebar = ({
               {isCollapsed ? <ChevronsRight size={17} /> : <ChevronsLeft size={17} />}
             </button>
           </div>
+          {!isCollapsed && <BoardList onNavigate={onCloseMobile} />}
           <ul className="nav-list">
             {navItems.map((item) => {
               const Icon = item.icon;
@@ -97,7 +98,6 @@ export const Sidebar = ({
               );
             })}
           </ul>
-          {!isCollapsed && <BoardList onNavigate={onCloseMobile} />}
         </nav>
 
       </aside>
