@@ -447,5 +447,14 @@ tr:hover > td > .board-grip, .board-grip:focus-visible, .board-group-header:hove
 .import-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; }
 .board-people { display: inline-flex; }
 .board-people .board-avatar + .board-avatar { margin-left: -8px; }
-.item-import-files { margin: 0; padding: 0 16px 14px; color: var(--text-muted); font-size: 13px; overflow-wrap: anywhere; }
+.stored-files { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.stored-files li { min-width: 0; max-width: 100%; }
+.stored-files li > * { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-height: 32px; padding: 5px 10px; border: 1px solid var(--border-light); border-radius: 6px; background: transparent; color: var(--text-muted); font: inherit; font-size: 13px; text-align: left; overflow-wrap: anywhere; }
+.stored-files li > button { color: var(--primary); cursor: pointer; }
+.stored-files li > button:hover { background: var(--bg-hover, #f0f3ff); }
+.stored-files svg { flex: none; }
+.comments-pane .stored-files { padding: 8px 16px 14px; }
+.import-files { margin-top: 36px; padding-top: 24px; border-top: 1px solid var(--border-light); }
+.import-files h2, .import-files p { margin: 0; }
+.import-files > progress { width: 100%; accent-color: var(--primary); }
 @media (max-width: 760px) { .import-boards li { grid-template-columns: 1fr 1fr; } .import-boards label { grid-column: 1 / 3; } }

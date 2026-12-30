@@ -5,6 +5,9 @@ import { TaskEvent, TASK_EVENT_ACTIONS } from '../models/taskEvent.model.js';
 import { notificationService } from '../services/notification.service.js';
 import { USER_ROLES } from '../models/user.model.js';
 import { canEdit, taskAccess } from '../services/access.service.js';
+import { StoredFile } from '../models/storedFile.model.js';
+import { importId } from '../services/import.service.js';
+import { removeUnusedFiles } from './file.controller.js';
 import { AppError } from '../middleware/errorHandler.js';
 
 export const commentController = {
@@ -28,10 +31,17 @@ export const commentController = {
         .populate('author', 'name role')
         .populate('likes', 'name');
 
+      const fileIds = comments.flatMap((comment) => (comment.importFiles || []).map(({ id: fileId }) => importId(fileId)));
+      const here = new Set(fileIds.length ? await StoredFile.distinct('importId', { importId: { $in: fileIds } }) : []);
+
       res.status(200).json({
         status: 'success',
         data: {
-          comments: comments.map((c) => c.toJSON())
+          comments: comments.map((c) => {
+            const comment = c.toJSON();
+            comment.importFiles = (comment.importFiles || []).map((file) => ({ ...file, isHere: here.has(importId(file.id)) }));
+            return comment;
+          })
         }
       });
     } catch (error) {
@@ -132,7 +142,10 @@ export const commentController = {
 
       const task = await Task.findById(id);
 
-      await Comment.deleteMany({ $or: [{ _id: comment._id }, { parentComment: comment._id }] });
+      const removed = { $or: [{ _id: comment._id }, { parentComment: comment._id }] };
+      const withFiles = await Comment.find({ ...removed, 'importFiles.0': { $exists: true } }).select('importFiles').lean();
+      await Comment.deleteMany(removed);
+      await removeUnusedFiles(withFiles);
 
       // Audit log event
       if (task) {

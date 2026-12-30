@@ -54,7 +54,7 @@ class ApiClient {
   }
 
   async request(endpoint, options = {}, isRetry = false) {
-    const { params, ...fetchOptions } = options;
+    const { params, asBlob, ...fetchOptions } = options;
     const url = this.buildUrl(endpoint, params);
 
     const headers = {
@@ -79,6 +79,7 @@ class ApiClient {
 
     try {
       const response = await fetch(url, config);
+      if (asBlob && response.ok) return await response.blob();
       const isJson = response.headers.get('content-type')?.includes('application/json');
       const data = isJson ? await response.json() : await response.text();
 

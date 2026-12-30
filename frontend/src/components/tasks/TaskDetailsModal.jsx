@@ -7,6 +7,7 @@ import ErrorState from '../ui/ErrorState';
 import StatusBadge from '../ui/StatusBadge';
 import StatusOptions from '../ui/StatusOptions';
 import RepeatSettings from './RepeatSettings';
+import StoredFiles from './StoredFiles';
 import { statusOf, useStatuses } from '../../utils/statusStore';
 import { taskService } from '../../services/taskService';
 import { contactService } from '../../services/contactService';
@@ -557,6 +558,7 @@ export const TaskDetailsModal = ({
   if (!isOpen) return null;
 
   const overdue = task && isTaskOverdue(task.dueDate, task.status);
+  const importedFiles = comments.flatMap((comment) => comment.importFiles || []);
   const topLevelUpdates = comments.filter((c) => !c.parentComment).reverse();
   const repliesByParent = comments.reduce((acc, c) => {
     if (c.parentComment) {
@@ -690,7 +692,7 @@ export const TaskDetailsModal = ({
               onClick={() => setActiveTab('attachments')}
             >
               <Paperclip size={15} />
-              <span>Files {task.attachments?.length > 0 ? `(${task.attachments.length})` : ''}</span>
+              <span>Files {(task.attachments?.length || 0) + importedFiles.length > 0 ? `(${(task.attachments?.length || 0) + importedFiles.length})` : ''}</span>
             </button>
 
             <button
@@ -1091,10 +1093,10 @@ export const TaskDetailsModal = ({
                             )}
                           </div>
 
-                          <p className="comment-body">{withMentions(comment.content)}</p>
-                          {comment.importFiles?.length > 0 && !comment.content.startsWith('Files: ') && (
-                            <p className="item-import-files">Files: {comment.importFiles.map((file) => file.name).join(', ')}</p>
+                          {!(comment.importFiles?.length && comment.content.startsWith('Files: ')) && (
+                            <p className="comment-body">{withMentions(comment.content)}</p>
                           )}
+                          {comment.importFiles?.length > 0 && <StoredFiles files={comment.importFiles} />}
 
                           <div className="item-update-actions">
                             <button
@@ -1212,6 +1214,13 @@ export const TaskDetailsModal = ({
                   />
                 </label>
               </div>}
+
+              {importedFiles.length > 0 && (
+                <div className="attachments-list">
+                  <h4 className="section-label">Files from updates ({importedFiles.length})</h4>
+                  <StoredFiles files={importedFiles} />
+                </div>
+              )}
 
               {/* Files List */}
               <div className="attachments-list">

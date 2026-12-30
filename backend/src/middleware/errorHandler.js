@@ -26,7 +26,7 @@ export const errorHandler = (err, req, res, next) => {
 
   // Handle Multer upload limits
   if (err.code === 'LIMIT_FILE_SIZE') {
-    error = new AppError('File upload exceeds maximum allowed size (10MB).', 400);
+    error = new AppError('File upload exceeds maximum allowed size.', 400);
   }
 
   const statusCode = error.statusCode || (res.statusCode === 200 ? 500 : res.statusCode);

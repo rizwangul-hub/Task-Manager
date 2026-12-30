@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { Check, Upload } from 'lucide-react';
 import PageContainer from '../components/layout/PageContainer';
 import Button from '../components/ui/Button';
+import ImportFiles from '../components/import/ImportFiles';
 import { importBoard, readImportFile } from '../services/importService';
 
 const plural = (count, word) => `${count.toLocaleString()} ${word}${count === 1 ? '' : 's'}`;
@@ -98,6 +99,7 @@ export const ImportPage = () => {
           </>
         )}
       </div>
+      <ImportFiles />
     </PageContainer>
   );
 };

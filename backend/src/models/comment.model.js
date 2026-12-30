@@ -25,7 +25,7 @@ const commentSchema = new mongoose.Schema(
     },
     // The id this had in the system it was imported from
     importId: { type: String, default: undefined },
-    // Names of files that were on an imported update
+    // Files that were on an imported update; the files themselves are StoredFile records
     importFiles: [{ _id: false, id: String, name: String }],
     likes: [
       {
@@ -50,6 +50,7 @@ const commentSchema = new mongoose.Schema(
 // Indexes
 commentSchema.index({ task: 1, createdAt: 1 });
 commentSchema.index({ author: 1 });
+commentSchema.index({ 'importFiles.id': 1 });
 commentSchema.index({ importId: 1 }, { unique: true, partialFilterExpression: { importId: { $type: 'string' } } });
 
 commentSchema.methods.toJSON = function () {
