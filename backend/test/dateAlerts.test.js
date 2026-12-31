@@ -88,3 +88,23 @@ test('alerts can only be set on date columns, with sensible days', async (t) => 
   for (const bad of ['7', [-1], [366], [1.5], [1, 2, 3, 4, 5, 6, 7]]) await assert.rejects(call(bad), { statusCode: 400 });
   assert.equal(update.mock.callCount(), 2);
 });
+
+test('people who share an address get one email with their names, and each their own bell', async (t) => {
+  const ali = { _id: id(), name: 'Ali', email: 'ali@demo.co', alertEmail: 'office@demo.co', role: 'Manager', notificationPreferences: { emailNotifications: false } };
+  const sana = { _id: id(), name: 'Sana', email: 'sana@demo.co', alertEmail: 'office@demo.co', role: 'Manager' };
+  t.mock.method(BoardColumn, 'find', () => chain([{ key: 'custom_mot', label: 'MOT', alertDays: [7] }]));
+  t.mock.method(User, 'find', () => chain([ali, sana]));
+  t.mock.method(Task, 'find', () => chain([{
+    _id: id(), title: 'Tesla', taskKey: 'V-1', creator: ali._id, assignees: [], customFields: [{ key: 'custom_mot', value: '2027-01-06' }],
+    assignedContact: { fullName: 'Sana Two', email: 'office@demo.co', isActive: true }
+  }]));
+  t.mock.method(DateAlert, 'updateOne', async () => {});
+  t.mock.method(DateAlert, 'updateMany', async () => {});
+  const bell = t.mock.method(notificationService, 'dispatch', async () => ({}));
+  const mail = t.mock.method(emailService, 'sendEmail', async () => ({ success: true }));
+  assert.deepEqual(await runDateAlerts(new Date('2026-12-30T10:00:00Z')), { alerts: 1, emails: 1 });
+  assert.deepEqual(bell.mock.calls.map((call) => String(call.arguments[0].recipientId)), [String(ali._id), String(sana._id)]);
+  assert.equal(new Set(bell.mock.calls.map((call) => call.arguments[0].dedupKey)).size, 2);
+  assert.match(mail.mock.calls[0].arguments[0].html, /Ali, Sana/);
+  assert.equal(mail.mock.calls[0].arguments[0].to, 'office@demo.co');
+});

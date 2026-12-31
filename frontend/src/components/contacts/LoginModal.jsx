@@ -16,6 +16,7 @@ const LoginModal = ({ contact: opened, onClose, onChanged }) => {
   const { toast } = useToast();
   const [contact, setContact] = useState(opened);
   const [role, setRole] = useState(opened.user?.role || 'Member');
+  const [loginEmail, setLoginEmail] = useState(opened.email || '');
   const [link, setLink] = useState('');
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
@@ -40,7 +41,7 @@ const LoginModal = ({ contact: opened, onClose, onChanged }) => {
 
   const give = async (sendEmail) => {
     const isNew = !login;
-    const data = await run(sendEmail ? 'email' : 'link', () => contactService.giveLogin(contact._id, { role, sendEmail }));
+    const data = await run(sendEmail ? 'email' : 'link', () => contactService.giveLogin(contact._id, { role, sendEmail, ...(isNew ? { loginEmail: loginEmail.trim() } : {}) }));
     if (!data) return;
     setLink(data.link || '');
     if (sendEmail && data.link) {
@@ -84,10 +85,18 @@ const LoginModal = ({ contact: opened, onClose, onChanged }) => {
     <Modal isOpen onClose={onClose} title={`Login for ${contact.fullName}`} maxWidth="480px">
       <div className="login-manager">
         {error && <p className="modal-form-error" role="alert">{error}</p>}
-        {!login && !contact.email && <p>Add an email address to this contact first. They sign in with it.</p>}
-        {!login && contact.email && (
+        {!login && (
           <>
-            <p>{contact.fullName} will sign in with <strong>{contact.email}</strong> and choose their own password.</p>
+            <FormField
+              id="login-email"
+              label="Sign-in email"
+              type="email"
+              required
+              value={loginEmail}
+              disabled={Boolean(busy)}
+              onChange={(event) => setLoginEmail(event.target.value)}
+              helperText={`${contact.fullName}'s own address. They choose their own password.${contact.email && loginEmail.trim().toLowerCase() !== contact.email ? ` Alerts go to ${contact.email}.` : ''}`}
+            />
             {roleField}
           </>
         )}
@@ -95,6 +104,7 @@ const LoginModal = ({ contact: opened, onClose, onChanged }) => {
           <>
             <p>
               Signs in with <strong>{login.email}</strong>.{' '}
+              {login.alertEmail && <>Alerts go to {login.alertEmail}. </>}
               {!login.isActive ? 'This login is turned off.' : login.lastLogin
                 ? `Last signed in on ${new Date(login.lastLogin).toLocaleDateString()}.`
                 : 'Has not signed in yet.'}
@@ -114,7 +124,7 @@ const LoginModal = ({ contact: opened, onClose, onChanged }) => {
           </div>
         )}
 
-        {!isAdmin && (contact.email || login) && (
+        {!isAdmin && (loginEmail.trim() || login) && (
           <div className="modal-actions-right">
             {login && (
               <Button variant="ghost" isLoading={busy === 'change'} disabled={Boolean(busy)} onClick={() => { setLink(''); change({ isActive: !login.isActive }); }}>

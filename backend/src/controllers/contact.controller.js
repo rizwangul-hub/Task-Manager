@@ -3,6 +3,7 @@ import { Contact, normalizeContactWhatsAppNumber } from '../models/contact.model
 import { User, USER_ROLES } from '../models/user.model.js';
 import { isManager } from '../services/access.service.js';
 import { createPasswordLink, INVITE_TIME, unusablePassword } from '../services/account.service.js';
+import { firstName } from '../services/loginMatch.service.js';
 import { emailService } from '../services/email.service.js';
 import { socketService } from '../services/socket.service.js';
 import { AppError } from '../middleware/errorHandler.js';
@@ -40,7 +41,8 @@ const validateContactInput = (body, { partial = false } = {}) => {
   return { normalizedNumber };
 };
 
-const LOGIN_FIELDS = 'email role isActive lastLogin invitedAt';
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const LOGIN_FIELDS = 'email alertEmail role isActive lastLogin invitedAt';
 const LOGIN_ROLES = [USER_ROLES.MEMBER, USER_ROLES.MANAGER];
 
 const turnOffLogin = async (login) => {
@@ -56,22 +58,30 @@ export const contactController = {
    */
   giveLogin: async (req, res, next) => {
     if (!mongoose.isValidObjectId(req.params.id)) return next(new AppError('Invalid contact ID.', 400));
-    const { role = USER_ROLES.MEMBER, sendEmail } = req.body || {};
+    const { role = USER_ROLES.MEMBER, sendEmail, loginEmail = '' } = req.body || {};
+    if (typeof loginEmail !== 'string' || (loginEmail.trim() && !EMAIL.test(loginEmail.trim()))) return next(new AppError('Enter a valid email address.', 400));
     if (!LOGIN_ROLES.includes(role)) return next(new AppError('Choose Member or Manager.', 400));
     try {
       const contact = await Contact.findById(req.params.id);
       if (!contact) return next(new AppError('Contact not found.', 404));
       if (!contact.isActive) return next(new AppError('Make this contact active first.', 400));
-      if (!contact.user && !contact.email) return next(new AppError('Add an email address to this contact first.', 400));
+      // People sign in with their own address; the contact's address is where their alerts go
+      const address = loginEmail.trim().toLowerCase() || contact.email;
+      if (!contact.user && !address) return next(new AppError('Add an email address to this contact first.', 400));
+      const alertEmail = contact.email && contact.email !== address ? contact.email : '';
 
-      let user = contact.user ? await User.findById(contact.user) : await User.findOne({ email: contact.email });
+      let user = contact.user ? await User.findById(contact.user) : await User.findOne({ email: address });
       // An imported name becomes a real login the first time it is given one
       const isNew = !user || (user.isImported && !contact.user);
       if (user && !contact.user && await Contact.exists({ user: user._id, _id: { $ne: contact._id } })) {
         return next(new AppError('This email address is the login of another contact.', 409));
       }
+      if (user && !contact.user && firstName(user.name) !== firstName(contact.fullName) &&
+        await Contact.exists({ email: address, _id: { $ne: contact._id } })) {
+        return next(new AppError(`${user.name} signs in with this address. Enter ${contact.fullName}'s own address.`, 409));
+      }
       user ??= await User.create({
-        name: contact.fullName, email: contact.email, passwordHash: await unusablePassword(), role, invitedAt: new Date()
+        name: contact.fullName, email: address, alertEmail, passwordHash: await unusablePassword(), role, invitedAt: new Date()
       });
       if (user.isImported) {
         Object.assign(user, { isImported: false, isActive: true, role, invitedAt: new Date() });
@@ -79,7 +89,12 @@ export const contactController = {
       }
       const wasLinked = Boolean(contact.user);
       if (!wasLinked) {
+        if (alertEmail && !user.alertEmail && user.role !== USER_ROLES.ADMIN) {
+          user.alertEmail = alertEmail;
+          await user.save();
+        }
         contact.user = user._id;
+        contact.email ||= address;
         await contact.save();
       }
 
@@ -191,8 +206,14 @@ export const contactController = {
       const email = req.body.email?.trim().toLowerCase();
       const login = contact.user && await User.findById(contact.user);
       if (login && login.role !== USER_ROLES.ADMIN) {
-        // The person signs in with this address, so the two stay the same
-        if (email !== undefined && email !== login.email) {
+        if (login.alertEmail) {
+          // Alerts go to the address of the contact; the person signs in with another one
+          if (email !== undefined && email !== login.alertEmail) {
+            login.alertEmail = email === login.email ? '' : email;
+            await login.save();
+          }
+        } else if (email !== undefined && email !== login.email) {
+          // The person signs in with this address, so the two stay the same
           if (!email) return next(new AppError('This person signs in with this email address, so it cannot be empty.', 400));
           if (await User.exists({ email, _id: { $ne: login._id } })) return next(new AppError('Another login already uses this email address.', 409));
           login.email = email;

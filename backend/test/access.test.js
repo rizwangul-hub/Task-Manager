@@ -42,6 +42,7 @@ const member = () => ({ _id: id(), role: 'Member', email: 'sana@a.co' });
 test('what a member may do with a task', async (t) => {
   const contact = { _id: id() };
   t.mock.method(Contact, 'find', () => chain([contact]));
+  t.mock.method(User, 'find', () => chain([]));
   const user = member();
   const board = (level) => ({ _id: id(), members: [user._id], access: level ? [{ user: user._id, level }] : [] });
   const other = { _id: id(), members: [id()], access: [] };
@@ -67,6 +68,7 @@ test('what a member may do with a task', async (t) => {
 test('whoever has a task also has its subitems', async (t) => {
   const contact = { _id: id() };
   t.mock.method(Contact, 'find', () => chain([contact]));
+  t.mock.method(User, 'find', () => chain([]));
   let parent = { assignees: [], assignedContact: contact._id };
   t.mock.method(Task, 'findById', () => chain(parent));
   const subitem = { assignees: [], assignedContact: id(), project: null, parentTask: id() };
@@ -80,6 +82,7 @@ test('members only list tasks of their boards and their own', async (t) => {
   const user = member();
   const board = { _id: id(), members: [user._id], access: [{ user: user._id, level: 'view' }] };
   t.mock.method(Contact, 'find', () => chain([contact]));
+  t.mock.method(User, 'find', () => chain([]));
   t.mock.method(Project, 'find', () => chain([board]));
   const { filter, accessTo } = await visibleTasks(user);
   assert.deepEqual(filter.$or, [{ assignees: user._id }, { assignedContact: { $in: [String(contact._id)] } }, { project: { $in: [board._id] } }]);

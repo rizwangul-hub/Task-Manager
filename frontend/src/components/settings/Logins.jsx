@@ -19,12 +19,13 @@ const stateOf = (user) => (!user.isActive ? 'Off' : user.lastLogin ? 'On' : 'On,
 const EditLogin = ({ user, onClose, onSaved }) => {
   const { toast } = useToast();
   const [email, setEmail] = useState(user.email);
+  const [alertEmail, setAlertEmail] = useState(user.alertEmail || '');
   const [role, setRole] = useState(user.role);
   const [isActive, setIsActive] = useState(user.isActive);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const isNewEmail = email.trim().toLowerCase() !== user.email;
-  const isChanged = isNewEmail || role !== user.role || isActive !== user.isActive;
+  const isChanged = isNewEmail || alertEmail.trim().toLowerCase() !== (user.alertEmail || '') || role !== user.role || isActive !== user.isActive;
 
   const run = async (name, action) => {
     setBusy(name);
@@ -40,7 +41,7 @@ const EditLogin = ({ user, onClose, onSaved }) => {
   const save = (event) => {
     event.preventDefault();
     void run('save', async () => {
-      const { data } = await userService.updateLogin(user._id, { email: email.trim(), role, isActive });
+      const { data } = await userService.updateLogin(user._id, { email: email.trim(), alertEmail: alertEmail.trim(), role, isActive });
       toast.success(`Login of ${data.user.name} saved.`);
       onSaved(data.user);
     });
@@ -55,7 +56,8 @@ const EditLogin = ({ user, onClose, onSaved }) => {
     <Modal isOpen onClose={onClose} title={`Login of ${user.name}`} maxWidth="480px">
       <form className="login-manager" onSubmit={save}>
         {error && <p className="modal-form-error" role="alert">{error}</p>}
-        <FormField id="edit-login-email" label="Email address" type="email" required value={email} disabled={Boolean(busy)} onChange={(event) => setEmail(event.target.value)} helperText="They sign in with it, and all their emails go there. Check the spelling." />
+        <FormField id="edit-login-email" label="Sign-in email" type="email" required value={email} disabled={Boolean(busy)} onChange={(event) => setEmail(event.target.value)} helperText="Their own address. They sign in with it, and links to choose a password go there." />
+        <FormField id="edit-login-alerts" label="Send alerts to" type="email" placeholder="The sign-in email" value={alertEmail} disabled={Boolean(busy)} onChange={(event) => setAlertEmail(event.target.value)} helperText="Fill this in only when alerts go to another address. Several people can use the same one." />
         <FormField id="edit-login-role" label="What this person may do" as="select" value={role} disabled={Boolean(busy)} onChange={(event) => setRole(event.target.value)} helperText={ROLES[role]}>
           {Object.keys(ROLES).map((name) => <option key={name}>{name}</option>)}
         </FormField>
@@ -98,11 +100,11 @@ const Logins = () => {
   return (
     <section className="logins">
       <h3>Logins</h3>
-      <p>Everyone who can sign in. Use each person&apos;s real email address: alerts and password links go there.</p>
+      <p>Everyone who can sign in. Each person signs in with their own email address and password. Alerts can go to another address, also a shared one.</p>
       <ul>
         {users.map((user) => (
           <li key={user._id} className={user.isActive ? '' : 'is-off'}>
-            <div><strong>{user.name}</strong><span>{user.email}</span></div>
+            <div><strong>{user.name}</strong><span>{user.email}</span>{user.alertEmail && <span>Alerts: {user.alertEmail}</span>}</div>
             <span>{user.role}</span>
             <span>{stateOf(user)}</span>
             {user._id === me?._id ? <span>You</span> : <Button size="sm" variant="secondary" aria-label={`Edit login of ${user.name}, ${user.email}`} onClick={() => setEditing(user)}>Edit</Button>}

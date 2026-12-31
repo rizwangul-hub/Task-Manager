@@ -160,6 +160,8 @@ const autoSetup = (t, { contactByNumber = boss } = {}) => {
   t.mock.method(MonitoredGroup, 'findOne', () => ({ lean: async () => ({ autoCreateTasks: true }) }));
   t.mock.method(Contact, 'findOne', async (query) => { calls.bossQuery = query; return contactByNumber; });
   t.mock.method(Contact, 'find', async () => employees);
+  const none = { select: () => none, limit: () => none, lean: async () => [] };
+  t.mock.method(User, 'find', () => none);
   t.mock.method(User, 'findOne', (query) => query.role ? { sort: async () => admin } : Promise.resolve(null));
   t.mock.method(Task, 'countDocuments', async () => 0);
   t.mock.method(Task, 'exists', async () => null);

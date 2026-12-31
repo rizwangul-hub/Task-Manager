@@ -410,13 +410,13 @@ export const emailService = {
     },
 
     invitation: ({ name, inviterName, url }) => accountMail({
-      subject: 'Your login for Task Manager',
+      subject: `${name}: your login for Task Manager`,
       lines: [`Hello ${name},`, `${inviterName} made a login for you. Choose your password to see your tasks and update them.`],
       button: 'Choose password', url, note: 'This link works once, for 7 days.'
     }),
 
     passwordLink: ({ name, url, days }) => accountMail({
-      subject: 'Choose a new password',
+      subject: `${name}: choose a new password`,
       lines: [`Hello ${name},`, 'Use this link to choose a new password for Task Manager.'],
       button: 'Choose password', url, note: `This link works once, for ${days ? `${days} days` : '1 hour'}. If you did not ask for it, you can ignore this email.`
     }),

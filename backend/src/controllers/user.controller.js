@@ -24,6 +24,8 @@ export const userController = {
   updateLogin: async (req, res, next) => {
     const { role, isActive } = req.body || {};
     const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : req.body?.email;
+    const alertEmail = typeof req.body?.alertEmail === 'string' ? req.body.alertEmail.trim().toLowerCase() : req.body?.alertEmail;
+    if (alertEmail !== undefined && alertEmail !== '' && !(typeof alertEmail === 'string' && EMAIL.test(alertEmail))) return next(new AppError('Enter a valid email address for alerts.', 400));
     if (email !== undefined && !(typeof email === 'string' && EMAIL.test(email))) return next(new AppError('Enter a valid email address.', 400));
     if (role !== undefined && !Object.values(USER_ROLES).includes(role)) return next(new AppError('Choose Member, Manager or Admin.', 400));
     if (isActive !== undefined && typeof isActive !== 'boolean') return next(new AppError('isActive must be true or false.', 400));
@@ -35,6 +37,10 @@ export const userController = {
       }
       const changes = {};
       if (isNewEmail) changes.email = email;
+      if (alertEmail !== undefined) {
+        const separate = alertEmail === (email ?? user.email) ? '' : alertEmail;
+        if (separate !== (user.alertEmail || '')) changes.alertEmail = separate;
+      }
       if (role !== undefined && role !== user.role) changes.role = role;
       if (isActive !== undefined && isActive !== user.isActive) changes.isActive = isActive;
       // An imported name becomes a real login once it is turned on
@@ -49,8 +55,10 @@ export const userController = {
         { $set: changes, ...(mustSignInAgain ? { $unset: { passwordTokenHash: 1, passwordTokenExpires: 1 } } : {}) },
         { new: true, runValidators: true }
       );
-      // A contact with this login keeps the same address
-      if (isNewEmail) await Contact.updateMany({ user: user._id }, { $set: { email } });
+      // A contact with this login keeps the address where the alerts go
+      if (isNewEmail || changes.alertEmail !== undefined) {
+        await Contact.updateMany({ user: user._id }, { $set: { email: saved.alertEmail || saved.email } });
+      }
       if (mustSignInAgain || changes.role) socketService.disconnectUser(user._id);
       res.status(200).json({ status: 'success', data: { user: saved.toJSON() } });
     } catch (error) {

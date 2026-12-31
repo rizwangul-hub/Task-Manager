@@ -15,6 +15,7 @@ import { formatDay, startOfDay } from '../utils/day.js';
 import { isAlertAllowed } from './alertPreferences.js';
 import { notificationService, taskUrl } from './notification.service.js';
 import { User } from '../models/user.model.js';
+import { alertAddress, loginForContact } from './loginMatch.service.js';
 
 let cronTask = null;
 let taskWhatsAppOutboxTimer = null;
@@ -37,9 +38,9 @@ const reminderDue = (now) => {
 const lower = (email) => email?.trim().toLowerCase() || '';
 
 /** Bell alerts for due tasks: the people doing the task, or its creator when none of them has a login. */
-async function sendDueBells(tasks, userIdByEmail, { type, prefix, title }) {
+async function sendDueBells(tasks, users, { type, prefix, title }) {
   const alerts = tasks.flatMap((task) => {
-    const contactUser = userIdByEmail.get(lower(task.assignedContact?.email));
+    const contactUser = loginForContact(task.assignedContact, users)?._id.toString();
     const people = new Set([...(task.assignees || []).map((user) => (user._id || user).toString()), ...(contactUser ? [contactUser] : [])]);
     if (!people.size && task.creator) people.add((task.creator._id || task.creator).toString());
     const day = new Date(task.dueDate).toISOString().slice(0, 10);
@@ -70,6 +71,8 @@ export async function checkDeadlinesAndOverdue() {
   const adminEmail = process.env.INITIAL_ADMIN_EMAIL || env.EMAIL.emailUser;
   let sentCount = 0;
   let mutedEmails = null;
+  let logins = [];
+  let mutedIds = null;
 
   for (const [alertType, query, isOverdue] of [
     [
@@ -96,26 +99,28 @@ export async function checkDeadlinesAndOverdue() {
       status: { $nin: [TASK_STATUSES.DONE, 'Completed'] }
     })
       .select('+alertEmailsSentTo')
-      .populate('assignees', 'name email isActive whatsappNumber')
-      .populate('assignedContact', 'fullName email isActive whatsappNumber')
-      .populate('creator', 'name email isActive whatsappNumber')
+      .populate('assignees', 'name email alertEmail isActive whatsappNumber')
+      .populate('assignedContact', 'fullName email isActive whatsappNumber user')
+      .populate('creator', 'name email alertEmail isActive whatsappNumber')
       .populate('project', 'name')
       .limit(500);
 
     if (tasks.length && !mutedEmails) {
-      const users = await User.find({}).select('email notificationPreferences').lean();
-      mutedEmails = new Set(users
-        .filter((user) => !isAlertAllowed(user, NOTIFICATION_TYPES.TASK_OVERDUE, 'email'))
-        .map(({ email }) => lower(email)));
+      logins = await User.find({}).select('name email alertEmail isActive notificationPreferences').lean();
+      const muted = logins.filter((user) => !isAlertAllowed(user, NOTIFICATION_TYPES.TASK_OVERDUE, 'email'));
+      mutedIds = new Set(muted.map(({ _id }) => String(_id)));
+      // A shared address is only quiet when everyone who uses it wants that
+      const wanted = new Set(logins.filter((user) => user.isActive !== false && !mutedIds.has(String(user._id))).map(alertAddress));
+      mutedEmails = new Set(muted.map(alertAddress).filter((email) => !wanted.has(email)));
     }
 
     // The same people also get it on WhatsApp, unless they switched these emails off
-    const isMuted = (person) => person?.isActive === false || mutedEmails.has(lower(person?.email));
+    const isMuted = (person, login) => person?.isActive === false || mutedIds.has(String(login?._id));
     await whatsappReminderService.collect(tasks.map((task) => ({
       key: `${alertType}-${task._id}-${new Date(task.dueDate).toISOString().slice(0, 10)}-${isOverdue ? '' : task.reminderDays ?? 1}`,
       text: `${isOverdue ? 'Overdue since' : 'Due'} ${formatDay(task.dueDate)}: ${task.title}${task.project?.name ? ` (${task.project.name})` : ''}`,
-      users: [...(task.assignees || []), task.creator].filter((user) => user?._id && !isMuted(user)),
-      contact: isMuted(task.assignedContact) ? null : task.assignedContact
+      users: [...(task.assignees || []), task.creator].filter((user) => user?._id && !isMuted(user, user)),
+      contact: isMuted(task.assignedContact, loginForContact(task.assignedContact, logins)) ? null : task.assignedContact
     })));
 
     for (const task of tasks) {
@@ -123,8 +128,8 @@ export async function checkDeadlinesAndOverdue() {
       const contactEmail = contact?.email?.trim().toLowerCase();
       const recipients = [...new Set([
         contactEmail,
-        ...(task.assignees || []).filter((assignee) => assignee.isActive !== false).map((assignee) => assignee.email),
-        task.creator?.email,
+        ...(task.assignees || []).filter((assignee) => assignee.isActive !== false).map(alertAddress),
+        alertAddress(task.creator),
         adminEmail,
         env.EMAIL?.emailUser
       ].map((email) => email?.trim().toLowerCase()).filter(Boolean))];
@@ -207,7 +212,7 @@ export const schedulerService = {
         dueDate: { $ne: null, $lt: startOfDay(now) },
         quietOverdue: { $ne: true }
       })
-        .populate('assignedContact', 'email')
+        .populate('assignedContact', 'fullName email user')
         .sort({ dueDate: -1 })
         .limit(500);
 
@@ -218,16 +223,15 @@ export const schedulerService = {
         status: { $ne: TASK_STATUSES.DONE },
         ...reminderDue(now)
       })
-        .populate('assignedContact', 'email')
+        .populate('assignedContact', 'fullName email user')
         .limit(500);
 
       if (overdueTasks.length || upcomingTasks.length) {
-        const users = await User.find({ isActive: true }).select('email').lean();
-        const userIdByEmail = new Map(users.map(({ _id, email }) => [lower(email), _id.toString()]));
-        processedCount += await sendDueBells(overdueTasks, userIdByEmail, {
+        const users = await User.find({ isActive: true }).select('name email alertEmail').lean();
+        processedCount += await sendDueBells(overdueTasks, users, {
           type: NOTIFICATION_TYPES.TASK_OVERDUE, prefix: 'overdue', title: (day) => `Overdue since ${day}`
         });
-        processedCount += await sendDueBells(upcomingTasks, userIdByEmail, {
+        processedCount += await sendDueBells(upcomingTasks, users, {
           type: NOTIFICATION_TYPES.DEADLINE_NEAR, prefix: 'deadline-near', title: (day) => `Due soon: ${day}`
         });
         await Task.updateMany({ _id: { $in: upcomingTasks.map(({ _id }) => _id) } }, { $set: { reminderSent: true } });

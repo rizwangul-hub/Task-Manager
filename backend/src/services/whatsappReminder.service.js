@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import { env } from '../config/env.js';
 import { Contact, normalizeContactWhatsAppNumber } from '../models/contact.model.js';
 import { WhatsAppReminder } from '../models/whatsappReminder.model.js';
+import { firstName } from './loginMatch.service.js';
 import { logger } from '../utils/logger.js';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -17,8 +18,10 @@ const numberOfUser = (user, contacts) => {
   const linked = contacts.find((contact) => contact.user && String(contact.user) === String(user._id));
   if (linked) return linked.whatsappNumber;
   // Several people may share one address; then nobody can tell whose number is meant
-  const same = contacts.filter((contact) => contact.email && lower(contact.email) === lower(user.email));
-  return same.length === 1 ? same[0].whatsappNumber : '';
+  const same = contacts.filter((contact) => !contact.user && contact.email && [lower(user.email), lower(user.alertEmail)].includes(lower(contact.email)));
+  const named = same.filter((contact) => firstName(contact.fullName) === firstName(user.name));
+  if (named.length === 1) return named[0].whatsappNumber;
+  return same.length === 1 && lower(same[0].email) === lower(user.email) ? same[0].whatsappNumber : '';
 };
 
 /** One row per reminder and number. Each entry is { key, text, users, contact }. */
@@ -75,7 +78,7 @@ export const whatsappReminderService = {
   collect: async (entries) => {
     if (!entries.length || mongoose.connection.readyState !== 1) return;
     try {
-      const contacts = await Contact.find({ isActive: true }).select('email whatsappNumber user').lean();
+      const contacts = await Contact.find({ isActive: true }).select('fullName email whatsappNumber user').lean();
       const rows = reminderRows(entries, contacts);
       if (!rows.length) return;
       await WhatsAppReminder.bulkWrite(rows.map((row) => ({

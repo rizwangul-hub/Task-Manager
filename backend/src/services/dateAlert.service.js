@@ -4,6 +4,7 @@ import { NOTIFICATION_TYPES } from '../models/notification.model.js';
 import { Task } from '../models/task.model.js';
 import { User, USER_ROLES } from '../models/user.model.js';
 import { isAlertAllowed } from './alertPreferences.js';
+import { alertAddress, loginForContact } from './loginMatch.service.js';
 import { emailService } from './email.service.js';
 import { notificationService, taskUrl } from './notification.service.js';
 import { whatsappReminderService } from './whatsappReminder.service.js';
@@ -39,16 +40,22 @@ const claim = async (key, now) => {
   }
 };
 
-/** People on the task and whoever created it; the Admins when none of them can be told. */
+/** Everyone on the task and whoever created it, by address; the Admins when none of them can be told. */
 const peopleOf = (task, users, admins) => {
   const people = new Map();
-  const addUser = (user) => user && people.set(lower(user.email), { user, email: lower(user.email) });
+  const addUser = (user) => {
+    if (!user) return;
+    const email = alertAddress(user);
+    // People who share an address get one email, and each their own bell
+    const known = people.get(email)?.users || [];
+    if (!known.includes(user)) people.set(email, { users: [...known, user], email });
+  };
   for (const id of [...(task.assignees || []), task.creator]) addUser(users.find((user) => String(user._id) === String(id)));
   const contact = task.assignedContact;
   if (contact?.isActive && contact.email) {
-    const login = users.find((user) => String(user._id) === String(contact.user) || lower(user.email) === lower(contact.email));
+    const login = loginForContact(contact, users);
     if (login) addUser(login);
-    else people.set(lower(contact.email), { email: lower(contact.email), name: contact.fullName });
+    else if (!people.has(lower(contact.email))) people.set(lower(contact.email), { users: [], email: lower(contact.email), name: contact.fullName });
   }
   if (!people.size) admins.forEach(addUser);
   return [...people.values()];
@@ -60,7 +67,7 @@ export const runDateAlerts = async (now = new Date()) => {
   if (!columns.length) return { alerts: 0, emails: 0 };
 
   const today = startOfDay(now);
-  const users = await User.find({ isActive: true }).select('name email role whatsappNumber notificationPreferences').lean();
+  const users = await User.find({ isActive: true }).select('name email alertEmail role whatsappNumber notificationPreferences').lean();
   const admins = users.filter(({ role }) => role === USER_ROLES.ADMIN);
   const wantsEmail = (user) => isAlertAllowed(user, NOTIFICATION_TYPES.DEADLINE_NEAR, 'email');
   const inbox = new Map();
@@ -85,33 +92,34 @@ export const runDateAlerts = async (now = new Date()) => {
       if (stage === null) continue;
       const people = peopleOf(task, users, admins);
       const contact = task.assignedContact;
-      const contactLogin = contact && people.find(({ user }) => user && lower(user.email) === lower(contact.email));
+      const contactLogin = contact && loginForContact(contact, users);
       reminders.push({
         key: `date-${task._id}-${column.key}-${value}-${stage}`,
         text: `${column.label} ${daysLeftText(daysLeft)} (${formatDay(value)}): ${task.title}${task.project?.name ? ` (${task.project.name})` : ''}`,
-        users: people.flatMap(({ user }) => (user && wantsEmail(user) ? [user] : [])),
-        contact: contactLogin && !wantsEmail(contactLogin.user) ? null : contact
+        users: people.flatMap((person) => person.users.filter(wantsEmail)),
+        contact: contactLogin && !wantsEmail(contactLogin) ? null : contact
       });
       for (const person of people) {
         const key = `date-${task._id}-${column.key}-${value}-${stage}-${person.email}`;
         if (!await claim(key, now)) continue;
         alerts += 1;
-        if (person.user) {
+        for (const [index, user] of person.users.entries()) {
           await notificationService.dispatch({
-            recipientId: person.user._id,
+            recipientId: user._id,
             type: NOTIFICATION_TYPES.DEADLINE_NEAR,
             title: `${column.label} ${daysLeftText(daysLeft)}: ${formatDay(value)}`,
             message: task.title,
             taskId: task._id,
             projectId: task.project?._id || null,
-            dedupKey: key,
+            dedupKey: index ? `${key}-${user._id}` : key,
             channel: 'IN_APP'
           });
         }
-        if (!inbox.has(person.email)) inbox.set(person.email, { person, rows: [] });
+        if (!inbox.has(person.email)) inbox.set(person.email, { email: person.email, name: person.name, users: new Set(), rows: [] });
+        person.users.forEach((user) => inbox.get(person.email).users.add(user));
         inbox.get(person.email).rows.push({
           key, daysLeft, column: column.label, title: task.title, taskKey: task.taskKey, board: task.project?.name || '',
-          date: formatDay(value), url: person.user ? taskUrl(task) : ''
+          date: formatDay(value), url: person.users.length ? taskUrl(task) : ''
         });
       }
     }
@@ -120,9 +128,10 @@ export const runDateAlerts = async (now = new Date()) => {
   await whatsappReminderService.collect(reminders);
 
   let emails = 0;
-  for (const { person, rows } of inbox.values()) {
+  for (const { email, name, users: members, rows } of inbox.values()) {
+    const people = [...members];
     const keys = { key: { $in: rows.map(({ key }) => key) } };
-    if (person.user && !wantsEmail(person.user)) {
+    if (people.length && !people.some(wantsEmail)) {
       await DateAlert.updateMany(keys, { $set: { sentAt: now } });
       continue;
     }
@@ -130,8 +139,8 @@ export const runDateAlerts = async (now = new Date()) => {
     let isSent = false;
     try {
       isSent = (await emailService.sendEmail({
-        to: person.email,
-        ...emailService.templates.dateAlerts({ name: person.user?.name || person.name, rows, appUrl: person.user ? env.FRONTEND_URL : '' })
+        to: email,
+        ...emailService.templates.dateAlerts({ name: people.map((user) => user.name).join(', ') || name, rows, appUrl: people.length ? env.FRONTEND_URL : '' })
       })).success;
     } catch (error) {
       logger.error(`[DATE_ALERT] Email failed: ${error.message}`);

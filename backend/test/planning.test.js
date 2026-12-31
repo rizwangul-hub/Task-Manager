@@ -214,6 +214,7 @@ test('a task due today is not overdue until the day has passed', async (t) => {
 });
 
 test('My Work includes tasks given to the contact with the same email', async (t) => {
+  t.mock.method(User, 'find', () => ({ select() { return this; }, limit() { return this; }, lean: async () => [] }));
   const contact = { _id: id() };
   const queries = [];
   let contactQuery;
@@ -225,7 +226,7 @@ test('My Work includes tasks given to the contact with the same email', async (t
   for (const handler of [taskController.getTasks, taskController.exportTasksCsv]) {
     await call(handler, { user, query: { assignee: 'me', search: 'rent' } });
   }
-  assert.deepEqual(contactQuery, { $or: [{ user: admin._id }, { user: null, email: 'me@example.com' }] });
+  assert.deepEqual(contactQuery, { $or: [{ user: admin._id }, { user: null, email: { $in: ['me@example.com'] } }] });
   for (const query of queries) {
     assert.deepEqual(query.$and[0].$or, [{ assignees: admin._id }, { assignedContact: { $in: [String(contact._id)] } }]);
     assert.equal(query.$or.length, 3);

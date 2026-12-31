@@ -45,6 +45,14 @@ const userSchema = new mongoose.Schema(
         'Please provide a valid email address'
       ]
     },
+    // Where alerts go when that is not the sign-in address, such as a mailbox the team shares
+    alertEmail: {
+      type: String,
+      default: '',
+      lowercase: true,
+      trim: true,
+      match: [/^$|^[^\s@]+@[^\s@]+\.[^\s@]+$/, 'Please provide a valid email address']
+    },
     passwordHash: {
       type: String,
       required: [true, 'Password hash is required'],

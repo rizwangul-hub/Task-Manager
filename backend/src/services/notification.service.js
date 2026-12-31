@@ -16,6 +16,7 @@ import { env } from '../config/env.js';
 import { logger } from '../utils/logger.js';
 import { TASK_STATUSES } from '../models/task.model.js';
 import { statusLabel } from '../models/taskStatus.model.js';
+import { alertAddress, loginForContact, loginsAt } from './loginMatch.service.js';
 import { Contact } from '../models/contact.model.js';
 import { formatDay } from '../utils/day.js';
 import { findMentions } from '../utils/mentions.js';
@@ -37,6 +38,18 @@ const responsibleUsers = async (task) => {
     }
   }
   return ids;
+};
+
+// The same email for several people who share a mailbox goes there once
+const sharedMails = new Map();
+const COPY_WINDOW = 60 * 1000;
+const isCopyForSharedMailbox = (recipient, { subject, text }) => {
+  const now = Date.now();
+  for (const [key, { at }] of sharedMails) if (now - at > COPY_WINDOW) sharedMails.delete(key);
+  const key = [alertAddress(recipient), subject, text].join('\n');
+  const first = sharedMails.get(key);
+  if (!first) sharedMails.set(key, { at: now, to: idOf(recipient) });
+  return Boolean(first && first.to !== idOf(recipient));
 };
 
 const deliverEmail = (outboxEntry, notificationId) => {
@@ -177,12 +190,12 @@ export const notificationService = {
         socketService.emitNotification(recipient._id.toString(), createdNotification.toJSON());
       }
 
-      if (shouldSendEmail) {
+      if (shouldSendEmail && !isCopyForSharedMailbox(recipient, emailTemplate)) {
         try {
           const outboxEntry = await NotificationOutbox.create({
             recipient: recipient._id,
             notification: createdNotification._id,
-            recipientEmail: resolveEmailRecipient(recipient.email),
+            recipientEmail: resolveEmailRecipient(alertAddress(recipient)),
             recipientName: recipient.name,
             notificationType: type,
             channel: 'email',
@@ -264,7 +277,7 @@ export const notificationService = {
   notifyContactLogin: async (task, contact, actor) => {
     if (!contact?.email) return;
     try {
-      const user = await User.findOne({ email: contact.email.trim().toLowerCase() }).select('_id').lean();
+      const user = loginForContact(contact, await loginsAt(contact.email));
       if (!user || idOf(user) === idOf(actor) || (task.assignees || []).some((assignee) => idOf(assignee) === idOf(user))) return;
       await notificationService.dispatch({
         recipientId: user._id,
@@ -385,14 +398,13 @@ export const notificationService = {
     let mentioned = [];
     if (commentContent.includes('@')) {
       const [users, contacts] = await Promise.all([
-        User.find({ isActive: true }).select('name email').lean(),
-        Contact.find({ isActive: true }).select('fullName email').lean()
+        User.find({ isActive: true }).select('name email alertEmail').lean(),
+        Contact.find({ isActive: true }).select('fullName email user').lean()
       ]);
       const contactPeople = contacts.map((contact) => ({ ...contact, name: contact.fullName, isContact: true }));
       mentioned = findMentions(commentContent, [...users, ...contactPeople]).slice(0, 20);
       // A contact with a login is told through the login, so nobody hears twice
-      mentioned = mentioned.map((person) => (person.isContact && person.email &&
-        users.find(({ email }) => email === person.email.toLowerCase())) || person);
+      mentioned = mentioned.map((person) => (person.isContact && loginForContact(person, users)) || person);
       mentioned = [...new Map(mentioned.map((person) => [idOf(person), person])).values()]
         .filter((person) => idOf(person) !== commenterId);
     }

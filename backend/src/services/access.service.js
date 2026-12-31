@@ -1,7 +1,8 @@
 import { Contact } from '../models/contact.model.js';
 import { BOARD_LEVELS, Project } from '../models/project.model.js';
 import { Task } from '../models/task.model.js';
-import { User, USER_ROLES } from '../models/user.model.js';
+import { USER_ROLES } from '../models/user.model.js';
+import { loginForContact, loginsAt } from './loginMatch.service.js';
 
 /**
  * The one place that decides what a person may do with a task. Admins and Managers manage
@@ -21,9 +22,17 @@ export const canEdit = (access) => [ACCESS.MANAGE, ACCESS.BOARD, ACCESS.OWN].inc
 
 /** Work is given to contacts; these are the contacts that belong to a login. */
 export const contactIdsOf = async (user) => {
-  user.contactIds ??= (await Contact.find({
-    $or: [{ user: user._id }, ...(user.email ? [{ user: null, email: user.email.trim().toLowerCase() }] : [])]
-  }).select('_id').lean()).map(({ _id }) => _id.toString());
+  if (user.contactIds) return user.contactIds;
+  const own = user.email?.trim().toLowerCase();
+  const addresses = [own, user.alertEmail].filter(Boolean);
+  const contacts = await Contact.find({
+    $or: [{ user: user._id }, ...(addresses.length ? [{ user: null, email: { $in: addresses } }] : [])]
+  }).select('fullName email user').lean();
+  // Others on a shared address keep their own work
+  const logins = contacts.some((contact) => !contact.user) ? await loginsAt(...addresses) : [];
+  user.contactIds = contacts
+    .filter((contact) => contact.user || (logins.length < 2 && contact.email !== (user.alertEmail || '')) || idOf(loginForContact(contact, logins)) === idOf(user))
+    .map(idOf);
   return user.contactIds;
 };
 
@@ -84,13 +93,12 @@ export const assignedToMe = async (user) => ({
 export const contactFields = (user) => (isManager(user) ? 'fullName whatsappNumber email jobTitle isActive' : 'fullName jobTitle isActive');
 export const assigneeFields = (user) => (isManager(user) ? 'name email role phone whatsappNumber' : 'name role');
 
-/** The login of a contact: the linked one, or else the one with the same email address. */
+/** The id of the login of a contact, or null. */
 export const loginOfContact = async (contactId) => {
-  const contact = contactId && await Contact.findById(idOf(contactId)).select('email user').lean();
+  const contact = contactId && await Contact.findById(idOf(contactId)).select('fullName email user').lean();
   if (!contact) return null;
   if (contact.user) return idOf(contact.user);
-  const user = contact.email && await User.findOne({ email: contact.email.trim().toLowerCase() }).select('_id').lean();
-  return user ? idOf(user) : null;
+  return (contact.email && idOf(loginForContact(contact, await loginsAt(contact.email)))) || null;
 };
 
 /** Everyone besides Admins and Managers whose screen shows this task. */
