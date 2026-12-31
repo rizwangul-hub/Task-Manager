@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { boardController } from '../controllers/board.controller.js';
+import { dashboardController } from '../controllers/dashboard.controller.js';
 import { planningController } from '../controllers/planning.controller.js';
 import { authenticate, authorize } from '../middleware/auth.middleware.js';
 import { USER_ROLES } from '../models/user.model.js';
@@ -41,5 +42,12 @@ router.post('/automations', managers, boardController.saveAutomation);
 router.put('/automations/:id', managers, boardController.saveAutomation);
 router.patch('/automations/:id', managers, boardController.toggleAutomation);
 router.delete('/automations/:id', managers, boardController.deleteAutomation);
+
+router.get('/dashboards', managers, dashboardController.list);
+router.post('/dashboards', managers, dashboardController.create);
+router.patch('/dashboards/:id', managers, dashboardController.update);
+router.delete('/dashboards/:id', managers, dashboardController.remove);
+router.get('/dashboards/:id/data', managers, dashboardController.getData);
+router.get('/dashboards/:id/items', managers, dashboardController.getItems);
 
 export default router;

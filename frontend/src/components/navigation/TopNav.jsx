@@ -38,6 +38,7 @@ export const TopNav = ({ onOpenMobileSidebar, apiStatus, isSidebarHidden, onTogg
 
   const routeTitles = {
     '/': 'Dashboard',
+    '/overview': 'System overview',
     '/my-work': 'My Work',
     '/all-tasks': 'All Tasks',
     '/projects': 'Projects',
@@ -52,7 +53,7 @@ export const TopNav = ({ onOpenMobileSidebar, apiStatus, isSidebarHidden, onTogg
     '/settings': 'System Settings'
   };
 
-  const currentTitle = routeTitles[location.pathname] || 'Workspace';
+  const currentTitle = routeTitles[location.pathname] || (location.pathname.startsWith('/dashboards/') ? 'Dashboard' : 'Workspace');
 
   const handleSearchKeyDown = (e) => {
     if (e.key === 'Enter' && searchQuery.trim()) {

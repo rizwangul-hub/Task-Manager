@@ -9,6 +9,7 @@ import MainLayout from './layouts/MainLayout';
 import LoginPage from './pages/LoginPage';
 import UnauthorizedPage from './pages/UnauthorizedPage';
 import DashboardPage from './pages/DashboardPage';
+import OverviewPage from './pages/OverviewPage';
 import MyWorkPage from './pages/MyWorkPage';
 import TrashPage from './pages/TrashPage';
 import AllTasksPage from './pages/AllTasksPage';
@@ -58,6 +59,8 @@ function App() {
                 }
               >
                 <Route index element={<ByRole member={<Navigate to="/my-work" replace />} manager={<DashboardPage />} />} />
+                <Route path="dashboards/:id" element={managersOnly(<DashboardPage />)} />
+                <Route path="overview" element={managersOnly(<OverviewPage />)} />
                 <Route path="my-work" element={<MyWorkPage />} />
                 <Route path="all-tasks" element={<AllTasksPage />} />
                 <Route path="whatsapp-inbox" element={managersOnly(<WhatsAppInboxPage />)} />

@@ -1,5 +1,5 @@
 import React from 'react';
-import { NavLink } from 'react-router-dom';
+import { NavLink, useLocation } from 'react-router-dom';
 import { useAuth } from '../../hooks/useAuth';
 import BoardList from './BoardList';
 import { WHATSAPP_TASKS } from '../../utils/features';
@@ -22,6 +22,7 @@ export const Sidebar = ({
   onCloseMobile
 }) => {
   const { canManageBoard, isAdmin } = useAuth();
+  const { pathname } = useLocation();
   const forManagers = (...items) => (canManageBoard() ? items : []);
 
   // Less used pages are linked from Settings (MorePages)
@@ -71,7 +72,7 @@ export const Sidebar = ({
                   <NavLink
                     to={item.path}
                     end={item.path === '/'}
-                    className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+                    className={({ isActive }) => `nav-link ${isActive || (item.path === '/' && pathname.startsWith('/dashboards/')) ? 'active' : ''}`}
                     onClick={() => {
                       if (isMobileOpen && onCloseMobile) {
                         onCloseMobile();

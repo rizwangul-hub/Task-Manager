@@ -1,11 +1,12 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { BarChart3, Bell, FolderKanban, Trash2, Users, Zap } from 'lucide-react';
+import { Activity, BarChart3, Bell, FolderKanban, Trash2, Users, Zap } from 'lucide-react';
 
 const PAGES = [
   { label: 'Projects', path: '/projects', icon: FolderKanban },
   { label: 'Automations', path: '/automations', icon: Zap },
   { label: 'Workload', path: '/workload', icon: Users },
+  { label: 'System overview', path: '/overview', icon: Activity },
   { label: 'Reports', path: '/reports', icon: BarChart3 },
   { label: 'Notifications', path: '/notifications', icon: Bell },
   { label: 'Trash', path: '/trash', icon: Trash2 }

@@ -1,1391 +1,249 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { useOutletContext, useNavigate } from 'react-router-dom';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+import { LayoutDashboard, Lock, Plus, Settings2, Trash2 } from 'lucide-react';
+import DashboardForm from '../components/dashboard/DashboardForm';
+import DashboardWidget from '../components/dashboard/DashboardWidget';
+import ItemsModal from '../components/dashboard/ItemsModal';
+import WidgetForm from '../components/dashboard/WidgetForm';
 import PageContainer from '../components/layout/PageContainer';
-import StatCard from '../components/ui/StatCard';
-import EmptyState from '../components/ui/EmptyState';
-import LoadingState from '../components/ui/LoadingState';
-import ErrorState from '../components/ui/ErrorState';
+import TaskDetailsModal from '../components/tasks/TaskDetailsModal';
 import Button from '../components/ui/Button';
-import Modal from '../components/ui/Modal';
-import StatusBadge from '../components/ui/StatusBadge';
-import FormField from '../components/ui/FormField';
-import { taskService } from '../services/taskService';
-import { LABEL_HEX } from '../utils/taskOptions';
-import { projectService } from '../services/projectService';
-import { contactService } from '../services/contactService';
-import { whatsappService } from '../services/whatsappService';
-import { WHATSAPP_TASKS } from '../utils/features';
-import { socketService } from '../services/socket';
-import { useAuth } from '../hooks/useAuth';
+import EmptyState from '../components/ui/EmptyState';
+import ErrorState from '../components/ui/ErrorState';
+import LoadingState from '../components/ui/LoadingState';
 import { useToast } from '../hooks/useToast';
-import {
-  ListTodo,
-  Clock,
-  PlayCircle,
-  CheckCircle2,
-  AlertTriangle,
-  Calendar,
-  Activity,
-  PieChart,
-  Plus,
-  Server,
-  Database,
-  Cloud,
-  Layers,
-  Sparkles,
-  ArrowRight,
-  Users,
-  MessageSquare,
-  RefreshCw,
-    Eye,
-  EyeOff,
-  Check,
-  XCircle,
-  Copy,
-  User as UserIcon,
-  Bot,
-  Play,
-  Pause,
-  ExternalLink,
-  Inbox,
-  PanelLeftClose,
-  PanelLeftOpen
-} from 'lucide-react';
+import { boardService } from '../services/boardService';
+import { dashboardService } from '../services/dashboardService';
+import { projectService } from '../services/projectService';
+import { socketService } from '../services/socket';
 
-export const DashboardPage = () => {
-  const { apiStatus, isSidebarHidden, toggleSidebar } = useOutletContext() || {};
-  const { user } = useAuth();
+const MAIN = 'main';
+const REFRESH_DELAY = 2000;
+const addressOf = (id) => (id === MAIN ? '/' : `/dashboards/${id}`);
+
+/** Widgets with numbers and charts from one, several or all boards. */
+const DashboardPage = () => {
+  const { id = MAIN } = useParams();
   const navigate = useNavigate();
-
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [stats, setStats] = useState(null);
-  const [isHealthModalOpen, setIsHealthModalOpen] = useState(false);
   const { toast } = useToast();
+  const [dashboards, setDashboards] = useState([]);
+  const [error, setError] = useState('');
+  const [data, setData] = useState(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [filters, setFilters] = useState({});
+  const [version, setVersion] = useState(0);
+  const [boards, setBoards] = useState([]);
+  const [columns, setColumns] = useState([]);
+  const [panel, setPanel] = useState(null); // { type: 'dashboard' | 'new' | 'widget', widget }
+  const [selection, setSelection] = useState(null);
+  const [openTaskId, setOpenTaskId] = useState(null);
+  const [draggedId, setDraggedId] = useState(null);
+  const request = useRef(0);
+  const saving = useRef(Promise.resolve());
 
-  const [localSidebarHidden, setLocalSidebarHidden] = useState(() => {
+  const dashboard = dashboards.find((entry) => entry._id === id);
+  const refresh = useCallback(() => setVersion((current) => current + 1), []);
+
+  const loadDashboards = useCallback(async () => {
+    setError('');
     try {
-      return localStorage.getItem('task_manager_sidebar_hidden') === 'true';
-    } catch {
+      const response = await dashboardService.getDashboards();
+      setDashboards(response.data.dashboards);
+    } catch (loadError) {
+      setError(loadError.message || 'Could not load the dashboards.');
+      setIsLoading(false);
+    }
+  }, []);
+  useEffect(() => { loadDashboards(); }, [loadDashboards]);
+
+  useEffect(() => {
+    projectService.getProjects({ limit: 100 }).then((response) => setBoards(response.data.projects || [])).catch(() => {});
+    boardService.getColumns().then((response) => setColumns((response.data.columns || []).filter(({ type }) => type === 'Number'))).catch(() => {});
+  }, []);
+
+  // Another dashboard starts without the numbers and filters of the last one
+  useEffect(() => { setData(null); setFilters({}); setSelection(null); }, [id]);
+
+  const hasDashboards = dashboards.length > 0;
+  const isKnown = Boolean(dashboard);
+  useEffect(() => {
+    if (!isKnown) return;
+    const current = request.current + 1;
+    request.current = current;
+    setIsLoading(true);
+    dashboardService.getData(id, filters)
+      .then((response) => { if (request.current === current) { setData(response.data); setError(''); } })
+      .catch((loadError) => { if (request.current === current) setError(loadError.message || 'Could not load the numbers.'); })
+      .finally(() => { if (request.current === current) setIsLoading(false); });
+  }, [isKnown, id, filters, version]);
+
+  useEffect(() => {
+    const socket = socketService.connect();
+    if (!socket) return undefined;
+    let timer;
+    const later = () => { clearTimeout(timer); timer = setTimeout(refresh, REFRESH_DELAY); };
+    const events = ['task:created', 'task:new', 'task:updated'];
+    events.forEach((event) => socket.on(event, later));
+    return () => {
+      clearTimeout(timer);
+      events.forEach((event) => socket.off(event, later));
+    };
+  }, [refresh]);
+
+  const numberColumns = useMemo(() => columns.map((column) => ({
+    ...column, boardName: boards.find((board) => board._id === (column.project?._id || column.project))?.name || ''
+  })), [columns, boards]);
+
+  const replace = (next) => setDashboards((current) => current.map((entry) => (entry._id === next._id ? next : entry)));
+
+  /** Shows the change at once and saves it; changes are saved one after another. */
+  const save = async (changes) => {
+    const before = dashboard;
+    replace({ ...dashboard, ...changes });
+    const attempt = saving.current.then(() => dashboardService.updateDashboard(before._id, changes));
+    saving.current = attempt.catch(() => {});
+    try {
+      await attempt;
+      refresh();
+      return true;
+    } catch (saveError) {
+      toast.error(saveError.message || 'Could not save the dashboard.');
+      loadDashboards();
       return false;
     }
-  });
+  };
+  const widgets = dashboard?.widgets || [];
+  const saveWidgets = (next) => save({ widgets: next });
 
-  const sidebarHidden = isSidebarHidden !== undefined ? isSidebarHidden : localSidebarHidden;
-
-  const handleToggleSidebar = useCallback(() => {
-    if (toggleSidebar) {
-      toggleSidebar();
-    } else {
-      setLocalSidebarHidden((prev) => {
-        const next = !prev;
-        try {
-          localStorage.setItem('task_manager_sidebar_hidden', String(next));
-        } catch {}
-        return next;
-      });
-    }
-  }, [toggleSidebar]);
-
-  // Lock overflow when sidebar is hidden on desktop (min-width: 1024px) so that zero scrolling occurs
-  useEffect(() => {
-    if (sidebarHidden && typeof window !== 'undefined' && window.innerWidth >= 1024) {
-      const origHtmlOverflow = document.documentElement.style.overflow;
-      const origBodyOverflow = document.body.style.overflow;
-      document.documentElement.style.overflow = 'hidden';
-      document.body.style.overflow = 'hidden';
-
-      return () => {
-        document.documentElement.style.overflow = origHtmlOverflow;
-        document.body.style.overflow = origBodyOverflow;
-      };
-    }
-  }, [sidebarHidden]);
-
-  // WhatsApp Groups State
-  const [groups, setGroups] = useState([]);
-  const [loadingGroups, setLoadingGroups] = useState(false);
-  const [togglingJid, setTogglingJid] = useState(null);
-
-  const fetchGroups = useCallback(async () => {
-    setLoadingGroups(true);
+  const saveWidget = async (widget) => {
+    const isNew = !widgets.some((entry) => entry.id === widget.id);
+    const isSaved = await saveWidgets(isNew ? [...widgets, widget] : widgets.map((entry) => (entry.id === widget.id ? widget : entry)));
+    if (isSaved) setPanel(null);
+    return isSaved;
+  };
+  const moveWidget = (from, to) => {
+    if (from < 0 || to < 0 || from === to) return;
+    const next = [...widgets];
+    next.splice(to, 0, ...next.splice(from, 1));
+    saveWidgets(next);
+  };
+  const copyWidget = (index) => {
+    const widget = widgets[index];
+    const next = [...widgets];
+    next.splice(index + 1, 0, { ...widget, id: `w${Date.now().toString(36)}`, title: `${widget.title} (copy)`.slice(0, 60) });
+    saveWidgets(next);
+  };
+  const createDashboard = async (values) => {
     try {
-      const res = await whatsappService.getGroups();
-      setGroups(res.data?.groups || []);
-    } catch (err) {
-      // Graceful fallback
-    } finally {
-      setLoadingGroups(false);
-    }
-  }, []);
-
-  const handleToggleMonitoring = async (group) => {
-    setTogglingJid(group.groupJid);
-    try {
-      const res = await whatsappService.toggleMonitoredGroup({
-        groupJid: group.groupJid,
-        groupName: group.groupName,
-        isMonitored: !group.isMonitored,
-        participantCount: group.participantCount
-      });
-      toast.success(res.message || 'Group monitoring updated.');
-      setGroups((prev) =>
-        prev.map((g) =>
-          g.groupJid === group.groupJid ? { ...g, isMonitored: !g.isMonitored } : g
-        )
-      );
-    } catch (err) {
-      toast.error(err.message || 'Failed to update group monitoring.');
-    } finally {
-      setTogglingJid(null);
+      const response = await dashboardService.createDashboard(values);
+      setDashboards((current) => [...current, response.data.dashboard]);
+      setPanel(null);
+      navigate(addressOf(response.data.dashboard._id));
+      return true;
+    } catch (createError) {
+      toast.error(createError.message || 'Could not make the dashboard.');
+      return false;
     }
   };
-
-  const handleTogglePause = async (group) => {
-    setTogglingJid(group.groupJid);
+  const deleteDashboard = async () => {
+    if (!window.confirm(`Delete the dashboard "${dashboard.name}"? The boards and items stay as they are.`)) return;
     try {
-      const res = await whatsappService.toggleMonitoredGroup({
-        groupJid: group.groupJid,
-        groupName: group.groupName,
-        isMonitored: group.isMonitored,
-        isPaused: !group.isPaused,
-        participantCount: group.participantCount
-      });
-      toast.success(res.message || 'Group status updated.');
-      setGroups((prev) =>
-        prev.map((g) =>
-          g.groupJid === group.groupJid ? { ...g, isPaused: !g.isPaused } : g
-        )
-      );
-    } catch (err) {
-      toast.error(err.message || 'Failed to update group pause status.');
-    } finally {
-      setTogglingJid(null);
+      await dashboardService.deleteDashboard(dashboard._id);
+      setDashboards((current) => current.filter((entry) => entry._id !== dashboard._id));
+      navigate('/');
+    } catch (deleteError) {
+      toast.error(deleteError.message || 'Could not delete the dashboard.');
     }
   };
-
-  // Pending WhatsApp Drafts State
-  const [pendingDrafts, setPendingDrafts] = useState([]);
-  const [loadingDrafts, setLoadingDrafts] = useState(false);
-  const [projects, setProjects] = useState([]);
-  const [contacts, setContacts] = useState([]);
-  const [editContactId, setEditContactId] = useState('');
-
-  const fetchPendingDrafts = useCallback(async () => {
-    setLoadingDrafts(true);
-    try {
-      const res = await whatsappService.getDrafts({ status: 'awaiting_review', limit: 10 });
-      setPendingDrafts(res.data?.drafts || []);
-    } catch (err) {
-      // Graceful fallback
-    } finally {
-      setLoadingDrafts(false);
-    }
-  }, []);
-
-  // Load workspace projects for task assignment
-  useEffect(() => {
-    projectService
-      .getProjects({ limit: 100 })
-      .then((res) => setProjects(res.data?.projects || []))
-      .catch(() => {});
-
-    contactService
-      .getContacts({ status: 'all' })
-      .then((res) => setContacts(res.data?.contacts || []))
-      .catch(() => {});
-  }, []);
-
-  useEffect(() => {
-    if (!WHATSAPP_TASKS) return;
-    fetchGroups();
-    fetchPendingDrafts();
-  }, [fetchGroups, fetchPendingDrafts]);
-
-  // Review & Approval Modal State
-  const [selectedDraft, setSelectedDraft] = useState(null);
-  const [isReviewModalOpen, setIsReviewModalOpen] = useState(false);
-  const [submittingApproval, setSubmittingApproval] = useState(false);
-
-  const [editTitle, setEditTitle] = useState('');
-  const [editDescription, setEditDescription] = useState('');
-  const [editProjectId, setEditProjectId] = useState('');
-  const [editPriority, setEditPriority] = useState('Medium');
-  const [editStartDate, setEditStartDate] = useState('');
-  const [editDueDate, setEditDueDate] = useState('');
-  const [editAssigneeName, setEditAssigneeName] = useState('');
-  const [editAssigneePhone, setEditAssigneePhone] = useState('');
-
-  const handleOpenReview = (draft) => {
-    setSelectedDraft(draft);
-    setEditTitle(draft.editableFields?.title || draft.aiExtraction?.title || '');
-    setEditDescription(
-      draft.editableFields?.description !== undefined
-        ? draft.editableFields.description
-        : draft.aiExtraction?.description || draft.rawMessageText || ''
-    );
-    setEditProjectId(
-      draft.editableFields?.projectId?._id ||
-        draft.editableFields?.projectId ||
-        draft.aiExtraction?.projectId?._id ||
-        draft.aiExtraction?.projectId ||
-        (projects.length > 0 ? projects[0]._id : '')
-    );
-    setEditPriority(
-      draft.editableFields?.priority || draft.aiExtraction?.priority || 'Medium'
-    );
-    setEditStartDate(
-      draft.editableFields?.startDate
-        ? new Date(draft.editableFields.startDate).toISOString().slice(0, 10)
-        : draft.aiExtraction?.startDate
-          ? new Date(draft.aiExtraction.startDate).toISOString().slice(0, 10)
-          : ''
-    );
-    setEditDueDate(
-      draft.editableFields?.dueDate
-        ? new Date(draft.editableFields.dueDate).toISOString().slice(0, 10)
-        : draft.aiExtraction?.dueDate
-          ? new Date(draft.aiExtraction.dueDate).toISOString().slice(0, 10)
-          : ''
-    );
-    setEditAssigneeName(
-      draft.editableFields?.assigneeName || draft.aiExtraction?.assigneeName || ''
-    );
-    const rawAssigneeName = (
-      draft.editableFields?.assigneeName || draft.aiExtraction?.assigneeName || ''
-    ).trim();
-    const rawAssigneePhone = (
-      draft.editableFields?.assigneePhone || draft.aiExtraction?.assigneePhone || ''
-    ).trim();
-    setEditAssigneeName(rawAssigneeName);
-    setEditAssigneePhone(rawAssigneePhone);
-
-    const normName = rawAssigneeName.toLowerCase();
-    const cleanPhone = rawAssigneePhone.replace(/\D/g, '');
-    let matchedContact = null;
-    if (cleanPhone) {
-      matchedContact = contacts.find((c) => (c.whatsappNumber || '').replace(/\D/g, '').endsWith(cleanPhone.slice(-9)));
-    }
-    if (!matchedContact && normName) {
-      matchedContact = contacts.find((c) => {
-        const fn = (c.fullName || '').toLowerCase();
-        return fn === normName || fn.includes(normName) || normName.includes(fn);
-      });
-    }
-    setEditContactId(matchedContact ? matchedContact._id : '');
-    setIsReviewModalOpen(true);
+  const setFilter = (name) => (event) => {
+    const { [name]: _old, ...rest } = filters;
+    setFilters(event.target.value ? { ...rest, [name]: event.target.value } : rest);
   };
 
-  const handleApprove = async () => {
-    if (!editTitle.trim()) {
-      toast.error('Task title is required.');
-      return;
-    }
-
-
-    setSubmittingApproval(true);
-    try {
-      const payload = {
-        title: editTitle.trim(),
-        description: editDescription.trim(),
-        projectId: editProjectId,
-        contactId: editContactId || null,
-        priority: editPriority,
-        startDate: editStartDate ? new Date(editStartDate).toISOString() : null,
-        dueDate: editDueDate ? new Date(editDueDate).toISOString() : null,
-        assigneeName: editAssigneeName.trim(),
-        assigneePhone: editAssigneePhone.trim()
-      };
-
-      const res = await whatsappService.approveDraft(selectedDraft._id, payload);
-      toast.success(res.message || 'Task created successfully from WhatsApp draft!');
-      setIsReviewModalOpen(false);
-      fetchPendingDrafts();
-      fetchStats();
-    } catch (err) {
-      toast.error(err.message || 'Failed to approve draft and create task.');
-    } finally {
-      setSubmittingApproval(false);
-    }
-  };
-
-  const handleReject = async () => {
-    setSubmittingApproval(true);
-    try {
-      await whatsappService.rejectDraft(selectedDraft._id);
-      toast.info('Draft has been rejected.');
-      setIsReviewModalOpen(false);
-      fetchPendingDrafts();
-    } catch (err) {
-      toast.error(err.message || 'Failed to reject draft.');
-    } finally {
-      setSubmittingApproval(false);
-    }
-  };
-
-  const handleCopyMessage = (text) => {
-    navigator.clipboard.writeText(text);
-    toast.success('Original message copied to clipboard.');
-  };
-
-  const fetchStats = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await taskService.getDashboardStats();
-      setStats(res.data);
-    } catch (err) {
-      setError(err.message || 'Failed to fetch dashboard metrics.');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    fetchStats();
-
-    const socket = socketService.connect();
-    if (!socket) return;
-
-    socket.on('task:created', fetchStats);
-    socket.on('task:new', fetchStats);
-    socket.on('task:updated', fetchStats);
-    socket.on('whatsapp:draft_created', () => {
-      fetchPendingDrafts();
-      fetchStats();
-    });
-
-    return () => {
-      socket.off('task:created', fetchStats);
-      socket.off('task:new', fetchStats);
-      socket.off('task:updated', fetchStats);
-      socket.off('whatsapp:draft_created');
-    };
-  }, [fetchStats, fetchPendingDrafts]);
-
-  const metrics = stats?.metrics || {
-    totalTasks: 0,
-    pending: 0,
-    inProgress: 0,
-    completed: 0,
-    overdue: 0
-  };
-
-  const statusDistribution = Array.isArray(stats?.statusDistribution) ? stats.statusDistribution : [];
-  const recentActivity = stats?.recentActivity || [];
-  const upcomingDeadlines = stats?.upcomingDeadlines || [];
-
-  const summaryCards = [
-    {
-      title: 'Total Tasks',
-      value: metrics.totalTasks,
-      icon: ListTodo,
-      variant: 'default',
-      badgeText: 'Assigned',
-      description: metrics.totalTasks === 0 ? 'No tasks created yet' : 'Total active tasks in scope',
-      isSetupState: metrics.totalTasks === 0
-    },
-    {
-      title: 'Pending',
-      value: metrics.pending,
-      icon: Clock,
-      variant: 'pending',
-      badgeText: 'Backlog / To Do',
-      description: 'Tasks waiting to be started',
-      isSetupState: metrics.pending === 0
-    },
-    {
-      title: 'In Progress',
-      value: metrics.inProgress,
-      icon: PlayCircle,
-      variant: 'in_progress',
-      badgeText: 'Underway',
-      description: 'Tasks actively being worked on',
-      isSetupState: metrics.inProgress === 0
-    },
-    {
-      title: 'Completed',
-      value: metrics.completed,
-      icon: CheckCircle2,
-      variant: 'completed',
-      badgeText: 'Done',
-      description: 'Successfully finished deliverables',
-      isSetupState: metrics.completed === 0
-    },
-    {
-      title: 'Overdue',
-      value: metrics.overdue,
-      icon: AlertTriangle,
-      variant: 'overdue',
-      badgeText: 'Attention',
-      description: metrics.overdue > 0 ? 'Urgent attention required' : 'No overdue deliverables',
-      isSetupState: metrics.overdue === 0
-    }
-  ];
-
-  const renderRecentActivity = (isCompact = false) => (
-    <div className={`dashboard-card recent-activity-card ${isCompact ? 'card-compact' : ''}`}>
-      <div className="card-header">
-        <div className="card-header-title">
-          <Activity size={18} className="card-title-icon" />
-          <h3>Recent Task Activity</h3>
-        </div>
-        <span className="card-tag">Live Feed</span>
-      </div>
-      <div className="card-body">
-        {recentActivity.length === 0 ? (
-          <EmptyState
-            icon={Activity}
-            title="No Recent Tasks Logged"
-            description="Create projects and assign tasks to view live activity transitions in this feed."
-          />
-        ) : (
-          <div className="activity-list">
-            {recentActivity.map((task) => (
-              <div key={task._id} className="activity-item">
-                <div className="activity-meta">
-                  <span className="activity-key">{task.taskKey}</span>
-                  <span className="activity-title">{task.title}</span>
-                </div>
-                <StatusBadge status={task.status} />
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-    </div>
-  );
-
-  const renderUpcomingDeadlines = (isCompact = false) => (
-    <div className={`dashboard-card upcoming-deadlines-card ${isCompact ? 'card-compact' : ''}`}>
-      <div className="card-header">
-        <div className="card-header-title">
-          <Calendar size={18} className="card-title-icon" />
-          <h3>Upcoming Deadlines</h3>
-        </div>
-        <span className="card-tag">Timeline</span>
-      </div>
-      <div className="card-body">
-        {upcomingDeadlines.length === 0 ? (
-          <EmptyState
-            icon={Calendar}
-            title="No Scheduled Deadlines"
-            description="Tasks with target due dates will automatically appear in chronological sequence here."
-          />
-        ) : (
-          <div className="deadlines-list">
-            {upcomingDeadlines.map((task) => (
-              <div key={task._id} className="deadline-item">
-                <div className="deadline-left">
-                  <span className="deadline-task">{task.title}</span>
-                  <span className="deadline-project">{task.project?.name || 'Project'}</span>
-                </div>
-                <span className="deadline-date">
-                  {task.dueDate ? new Date(task.dueDate).toLocaleDateString() : 'No date'}
-                </span>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-    </div>
-  );
-
-  const renderStatusDistribution = (isCompact = false) => (
-    <div className={`dashboard-card status-distribution-card ${isCompact ? 'card-compact' : ''}`}>
-      <div className="card-header">
-        <div className="card-header-title">
-          <PieChart size={18} className="card-title-icon" />
-          <h3>Task Status Distribution</h3>
-        </div>
-        <span className="card-tag">Breakdown</span>
-      </div>
-      <div className="card-body">
-        {metrics.totalTasks === 0 ? (
-          <EmptyState
-            icon={PieChart}
-            title="No Tasks for Distribution"
-            description="Task status distributions will automatically populate as deliverables move through workflow states."
-          />
-        ) : (
-          <div className="status-bars-container">
-            {statusDistribution.filter((status) => status.count || !status.isHidden).map(({ key, label, color, count }) => (
-              <div key={key} className="status-bar-row">
-                <span className="status-bar-label">{label}</span>
-                <div className="status-bar-track">
-                  <div
-                    className="status-bar-fill"
-                    style={{
-                      background: LABEL_HEX[color],
-                      width: `${metrics.totalTasks > 0 ? (count / metrics.totalTasks) * 100 : 0}%`
-                    }}
-                  />
-                </div>
-                <span className="status-bar-count">{count}</span>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-    </div>
-  );
-
-  const renderWorkspaceModules = (isCompact = false) => (
-    <div className={`dashboard-card team-workload-card ${isCompact ? 'card-compact' : ''}`}>
-      <div className="card-header">
-        <div className="card-header-title">
-          <Layers size={18} className="card-title-icon" />
-          <h3>Workspace Modules</h3>
-        </div>
-        <span className="card-tag">Quick Jump</span>
-      </div>
-      <div className="card-body">
-        <div className="quick-access-grid">
-          <button
-            type="button"
-            className="quick-access-item"
-            onClick={() => navigate('/my-work')}
-          >
-            <span>My Assigned Work</span>
-            <ArrowRight size={16} />
-          </button>
-          <button
-            type="button"
-            className="quick-access-item"
-            onClick={() => navigate('/projects')}
-          >
-            <span>Projects Portfolio</span>
-            <ArrowRight size={16} />
-          </button>
-          <button
-            type="button"
-            className="quick-access-item"
-            onClick={() => navigate('/all-tasks')}
-          >
-            <span>All Tasks Board</span>
-            <ArrowRight size={16} />
-          </button>
-          <button
-            type="button"
-            className="quick-access-item"
-            onClick={() => navigate('/reports')}
-          >
-            <span>Reports & Analytics</span>
-            <ArrowRight size={16} />
-          </button>
-          {WHATSAPP_TASKS && (
-            <button
-              type="button"
-              className="quick-access-item"
-              onClick={() => navigate('/whatsapp-inbox')}
-            >
-              <span>WhatsApp Task Inbox</span>
-              <ArrowRight size={16} />
-            </button>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-
-  const renderWhatsAppGroups = (isCompact = false) => (
-    <div
-      className={`dashboard-card whatsapp-groups-card ${isCompact ? 'card-compact' : ''}`}
-      style={isCompact ? {} : { gridColumn: '1 / -1' }}
-    >
-      <div className="card-header">
-        <div className="card-header-title">
-          <Users size={18} className="card-title-icon" />
-          <h3>WhatsApp Groups (Monitoring)</h3>
-        </div>
-        <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-          <span className="card-tag">
-            {groups.filter((g) => g.isMonitored).length} Monitored
-          </span>
-          <Button
-            variant="secondary"
-            size="small"
-            icon={RefreshCw}
-            onClick={fetchGroups}
-            isLoading={loadingGroups}
-          >
-            Refresh
-          </Button>
-        </div>
-      </div>
-      <div className="card-body" style={{ padding: isCompact ? '0.75rem' : '1rem' }}>
-        {!isCompact && (
-          <p style={{ margin: '0 0 1rem', fontSize: '0.875rem', color: '#64748b' }}>
-            Select existing WhatsApp groups from your connected account to monitor for task instructions. New work requests from monitored groups are automatically analyzed with Gemini AI and prepared as drafts below for your approval.
-          </p>
-        )}
-
-        {loadingGroups ? (
-          <p className="text-muted" style={{ fontSize: '0.875rem' }}>Fetching WhatsApp groups from active session...</p>
-        ) : groups.length === 0 ? (
-          <EmptyState
-            icon={Users}
-            title="No WhatsApp Groups Found"
-            description="Ensure your WhatsApp account is paired in Settings, and belongs to at least one group chat."
-          />
-        ) : (
-          <div style={{ overflowX: 'auto', width: '100%' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: isCompact ? '0.78rem' : '0.85rem' }}>
-              <thead>
-                <tr style={{ borderBottom: '1px solid var(--border-color, #e2e8f0)', textAlign: 'left', color: '#64748b' }}>
-                  <th style={{ padding: isCompact ? '0.4rem 0.35rem' : '0.6rem 0.5rem' }}>Group Name</th>
-                  {!isCompact && <th style={{ padding: '0.6rem 0.5rem' }}>Group JID</th>}
-                  <th style={{ padding: isCompact ? '0.4rem 0.35rem' : '0.6rem 0.5rem' }}>Members</th>
-                  {!isCompact && <th style={{ padding: '0.6rem 0.5rem' }}>Last Activity</th>}
-                  <th style={{ padding: isCompact ? '0.4rem 0.35rem' : '0.6rem 0.5rem', textAlign: 'center' }}>Status</th>
-                  <th style={{ padding: isCompact ? '0.4rem 0.35rem' : '0.6rem 0.5rem', textAlign: 'center' }}>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {groups.map((group) => {
-                  const isToggling = togglingJid === group.groupJid;
-                  return (
-                    <tr key={group.groupJid} style={{ borderBottom: '1px solid var(--border-color, #f1f5f9)' }}>
-                      <td style={{ padding: isCompact ? '0.4rem 0.35rem' : '0.6rem 0.5rem', fontWeight: 500, color: 'var(--text-primary, #0f172a)' }}>
-                        <span title={group.groupName}>{group.groupName}</span>
-                      </td>
-                      {!isCompact && (
-                        <td style={{ padding: '0.6rem 0.5rem', fontFamily: 'monospace', color: '#64748b', fontSize: '0.78rem' }}>
-                          {group.groupJid}
-                        </td>
-                      )}
-                      <td style={{ padding: isCompact ? '0.4rem 0.35rem' : '0.6rem 0.5rem', color: '#64748b' }}>
-                        {group.participantCount || 0}
-                      </td>
-                      {!isCompact && (
-                        <td style={{ padding: '0.6rem 0.5rem', color: '#64748b', fontSize: '0.8rem' }}>
-                          {group.lastMessageAt ? new Date(group.lastMessageAt).toLocaleString() : 'No messages'}
-                        </td>
-                      )}
-                      <td style={{ padding: isCompact ? '0.4rem 0.35rem' : '0.6rem 0.5rem', textAlign: 'center' }}>
-                        <span
-                          style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '4px',
-                            padding: '2px 6px',
-                            borderRadius: '12px',
-                            fontSize: '0.72rem',
-                            fontWeight: 600,
-                            background: !group.isMonitored
-                              ? '#f1f5f9'
-                              : group.isPaused
-                                ? '#fef3c7'
-                                : '#dcfce7',
-                            color: !group.isMonitored
-                              ? '#64748b'
-                              : group.isPaused
-                                ? '#b45309'
-                                : '#15803d'
-                          }}
-                        >
-                          {!group.isMonitored
-                            ? 'OFF'
-                            : group.isPaused
-                              ? 'PAUSED'
-                              : 'ACTIVE'}
-                        </span>
-                      </td>
-                      <td style={{ padding: isCompact ? '0.4rem 0.35rem' : '0.6rem 0.5rem', textAlign: 'center' }}>
-                        <div style={{ display: 'inline-flex', gap: '0.35rem', alignItems: 'center' }}>
-                          {group.isMonitored && (
-                            <button
-                              type="button"
-                              onClick={() => handleTogglePause(group)}
-                              disabled={isToggling}
-                              title={group.isPaused ? 'Resume monitoring' : 'Pause monitoring'}
-                              style={{
-                                padding: '0.18rem 0.45rem',
-                                borderRadius: '4px',
-                                border: '1px solid #cbd5e1',
-                                background: '#ffffff',
-                                cursor: isToggling ? 'not-allowed' : 'pointer',
-                                fontSize: '0.72rem',
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: '3px',
-                                color: '#334155'
-                              }}
-                            >
-                              {group.isPaused ? <Play size={10} /> : <Pause size={10} />}
-                              {group.isPaused ? 'Resume' : 'Pause'}
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => handleToggleMonitoring(group)}
-                            disabled={isToggling}
-                            style={{
-                              padding: '0.18rem 0.6rem',
-                              borderRadius: '14px',
-                              border: 'none',
-                              cursor: isToggling ? 'not-allowed' : 'pointer',
-                              fontWeight: 600,
-                              fontSize: '0.72rem',
-                              background: group.isMonitored ? '#ef4444' : '#16a34a',
-                              color: '#ffffff',
-                              transition: 'all 0.2s'
-                            }}
-                          >
-                            {isToggling
-                              ? '...'
-                              : group.isMonitored
-                                ? 'DISABLE'
-                                : 'ENABLE'}
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-    </div>
-  );
-
-  const renderPendingDrafts = (isCompact = false) => (
-    <div
-      className={`dashboard-card pending-drafts-card ${isCompact ? 'card-compact' : ''}`}
-      style={isCompact ? {} : { gridColumn: '1 / -1' }}
-    >
-      <div className="card-header">
-        <div className="card-header-title">
-          <MessageSquare size={18} className="card-title-icon" />
-          <h3>Pending WhatsApp Task Drafts</h3>
-        </div>
-        <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-          <span className="card-tag">
-            {pendingDrafts.length} Awaiting Review
-          </span>
-          <Button
-            variant="ghost"
-            size="small"
-            icon={ExternalLink}
-            onClick={() => navigate('/whatsapp-inbox')}
-          >
-            Inbox
-          </Button>
-        </div>
-      </div>
-      <div className="card-body" style={{ padding: isCompact ? '0.75rem' : '1rem' }}>
-        {loadingDrafts ? (
-          <p className="text-muted" style={{ fontSize: '0.875rem' }}>Loading pending task drafts...</p>
-        ) : pendingDrafts.length === 0 ? (
-          <EmptyState
-            icon={Inbox}
-            title="No Pending Task Drafts"
-            description="When work instructions or tasks are posted in your monitored WhatsApp groups, drafts will queue here for review."
-          />
-        ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: isCompact ? '0.5rem' : '0.75rem' }}>
-            {pendingDrafts.map((draft) => {
-              const title = draft.editableFields?.title || draft.aiExtraction?.title || draft.rawMessageText?.slice(0, 80) || 'Untitled Task Draft';
-              const priority = draft.editableFields?.priority || draft.aiExtraction?.priority || 'Medium';
-              const dueDate = draft.editableFields?.dueDate || draft.aiExtraction?.dueDate;
-              const assignee = draft.editableFields?.assigneeName || draft.aiExtraction?.assigneeName;
-              const confidence = draft.aiExtraction?.confidence !== undefined ? Math.round(draft.aiExtraction.confidence * 100) : null;
-
-              return (
-                <div
-                  key={draft._id}
-                  style={{
-                    border: '1px solid var(--border-color, #e2e8f0)',
-                    borderRadius: '8px',
-                    padding: isCompact ? '0.6rem 0.8rem' : '0.85rem 1rem',
-                    background: '#ffffff',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: isCompact ? '0.35rem' : '0.5rem'
-                  }}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '0.4rem' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
-                      <StatusBadge status="pending" label="AWAITING REVIEW" />
-                      {confidence !== null && (
-                        <span style={{ fontSize: '0.72rem', background: '#f1f5f9', padding: '1px 5px', borderRadius: '4px', display: 'inline-flex', alignItems: 'center', gap: '2px', color: '#475569' }}>
-                          <Sparkles size={10} color="#f59e0b" />
-                          {confidence}% AI
-                        </span>
-                      )}
-                    </div>
-                    <span style={{ fontSize: '0.75rem', color: '#64748b' }}>
-                      {draft.groupName || 'WhatsApp Group'} &bull; {new Date(draft.messageTimestamp).toLocaleDateString()}
-                    </span>
-                  </div>
-
-                  <div style={{ fontSize: isCompact ? '0.9rem' : '1rem', fontWeight: 600, color: 'var(--text-primary, #0f172a)' }}>
-                    {title}
-                  </div>
-
-                  <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', alignItems: 'center' }}>
-                    <span style={{ fontSize: '0.75rem', padding: '1px 5px', borderRadius: '4px', background: '#fef3c7', color: '#92400e' }}>
-                      ⚡ {priority}
-                    </span>
-                    {dueDate && (
-                      <span style={{ fontSize: '0.75rem', padding: '1px 5px', borderRadius: '4px', background: '#f3e8ff', color: '#6b21a8' }}>
-                        📅 {new Date(dueDate).toLocaleDateString()}
-                      </span>
-                    )}
-                    {assignee && (
-                      <span style={{ fontSize: '0.75rem', padding: '1px 5px', borderRadius: '4px', background: '#ecfdf5', color: '#047857', display: 'inline-flex', alignItems: 'center', gap: '2px' }}>
-                        <UserIcon size={10} /> {assignee}
-                      </span>
-                    )}
-                  </div>
-
-                  <div style={{ background: 'var(--bg-subtle, #f8fafc)', borderLeft: '3px solid #3b82f6', padding: '0.35rem 0.5rem', borderRadius: '0 4px 4px 0', fontSize: '0.78rem', color: '#475569', fontFamily: 'monospace' }}>
-                    {draft.rawMessageText?.length > 120 ? `${draft.rawMessageText.slice(0, 120)}...` : draft.rawMessageText}
-                  </div>
-
-                  <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '0.2rem' }}>
-                    <Button
-                      variant="primary"
-                      size="small"
-                      icon={Eye}
-                      onClick={() => handleOpenReview(draft)}
-                    >
-                      Review & Approve
-                    </Button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
-    </div>
-  );
-
-  const pageActions = (
-    <div className="header-action-group">
-      <Button
-        variant={sidebarHidden ? 'primary' : 'outline'}
-        size="md"
-        icon={sidebarHidden ? PanelLeftOpen : PanelLeftClose}
-        onClick={handleToggleSidebar}
-        title={sidebarHidden ? 'Show sidebar navigation' : 'Hide sidebar and lock dashboard to single screen'}
-        className="toggle-sidebar-dashboard-btn desktop-only"
-      >
-        {sidebarHidden ? 'Show Sidebar' : 'Hide Sidebar'}
-      </Button>
-      <Button
-        variant="outline"
-        size="md"
-        icon={Server}
-        onClick={() => setIsHealthModalOpen(true)}
-      >
-        System Status
-      </Button>
-      <Button
-        variant="primary"
-        size="md"
-        icon={Plus}
-        onClick={() => navigate('/all-tasks')}
-      >
-        Manage Tasks
-      </Button>
-    </div>
-  );
-
+  const canChange = Boolean(dashboard?.canChange);
   return (
     <PageContainer
-      title={`Welcome back, ${user?.name || 'Manager'}`}
-      subtitle={
-        sidebarHidden
-          ? 'Single-screen command center • Zero-scroll dashboard view active.'
-          : 'Operational workspace overview for your deliverables and projects.'
-      }
-      badge={
-        <StatusBadge
-          status="active"
-          label={sidebarHidden ? 'Expanded View' : 'Workspace Owner'}
-        />
-      }
-      actions={pageActions}
-      className={sidebarHidden ? 'dashboard-page-fit-screen' : ''}
+      className="board-page dashboards-page"
+      title={dashboard?.name || 'Dashboard'}
+      actions={canChange && (
+        <>
+          <Button icon={Plus} onClick={() => setPanel({ type: 'widget' })}>Add widget</Button>
+          <Button variant="secondary" icon={Settings2} onClick={() => setPanel({ type: 'dashboard' })}>Settings</Button>
+          {!dashboard.isMain && <Button variant="secondary" icon={Trash2} aria-label="Delete this dashboard" title="Delete this dashboard" onClick={deleteDashboard} />}
+        </>
+      )}
     >
-      {loading && <LoadingState message="Loading live operational metrics..." />}
+      <div className="board-tabs" role="group" aria-label="Dashboards">
+        {dashboards.map((entry) => (
+          <button type="button" key={entry._id} className={entry._id === id ? 'active' : ''} aria-pressed={entry._id === id} onClick={() => navigate(addressOf(entry._id))}>
+            <LayoutDashboard size={15} /> {entry.name} {!entry.isShared && <Lock size={12} aria-label="Only you see this dashboard" />}
+          </button>
+        ))}
+        <button type="button" onClick={() => setPanel({ type: 'new' })}><Plus size={15} /> New dashboard</button>
+      </div>
 
-      {error && (
-        <ErrorState
-          title="Could not load dashboard data"
-          message={error}
-          onRetry={fetchStats}
+      {hasDashboards && !dashboard && <EmptyState icon={LayoutDashboard} title="This dashboard does not exist any more" description="Choose another one above." />}
+      {error && <ErrorState title="Could not load the dashboard" message={error} onRetry={hasDashboards ? refresh : loadDashboards} />}
+      {!error && !hasDashboards && <LoadingState message="Loading dashboard..." />}
+
+      {dashboard && !error && (
+        <>
+          <div className="dashboard-filters">
+            <select className="filter-select" aria-label="Board" value={filters.board || ''} onChange={setFilter('board')}>
+              <option value="">{dashboard.boards.length ? 'All its boards' : 'All boards'}</option>
+              {(data?.boards || []).length === 0 && filters.board && <option value={filters.board}>Chosen board</option>}
+              {(data?.boards || []).map((board) => <option key={board._id} value={board._id}>{board.name}</option>)}
+            </select>
+            <select className="filter-select" aria-label="Person" value={filters.person || ''} onChange={setFilter('person')}>
+              <option value="">Everyone</option>
+              {filters.person && !data?.people.some(({ key }) => key === filters.person) && <option value={filters.person}>Chosen person</option>}
+              {(data?.people || []).map((person) => <option key={person.key} value={person.key}>{person.label}</option>)}
+            </select>
+            {(filters.board || filters.person) && <button type="button" className="alert-link" onClick={() => setFilters({})}>Clear</button>}
+            <span className="widget-note">Subitems are not counted.</span>
+          </div>
+          {data?.isPartial && <p className="text-danger">There are more than 20,000 items; only the newest are counted.</p>}
+          {!widgets.length && <EmptyState icon={LayoutDashboard} title="No widgets yet" description={canChange ? 'Choose "Add widget" to show numbers and charts here.' : 'Its maker has not added anything yet.'} />}
+          <div className={`widget-grid ${isLoading && data ? 'is-loading' : ''}`} aria-busy={isLoading}>
+            {widgets.map((widget, index) => (
+              <DashboardWidget
+                key={widget.id}
+                widget={widget}
+                result={data?.results[widget.id]}
+                columns={numberColumns}
+                canChange={canChange}
+                isFirst={index === 0}
+                isLast={index === widgets.length - 1}
+                onChange={(changes) => saveWidgets(widgets.map((entry) => (entry.id === widget.id ? { ...entry, ...changes } : entry)))}
+                onEdit={() => setPanel({ type: 'widget', widget })}
+                onCopy={() => copyWidget(index)}
+                onDelete={() => { if (window.confirm(`Remove "${widget.title}" from this dashboard? The items stay as they are.`)) saveWidgets(widgets.filter((entry) => entry.id !== widget.id)); }}
+                onMove={(step) => moveWidget(index, index + step)}
+                onOpenItems={setSelection}
+                onOpenTask={setOpenTaskId}
+                dragProps={{
+                  onDragStart: (event) => { event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', widget.title); setDraggedId(widget.id); },
+                  onDragOver: (event) => { if (draggedId) event.preventDefault(); },
+                  onDrop: (event) => { if (!draggedId) return; event.preventDefault(); moveWidget(widgets.findIndex((entry) => entry.id === draggedId), index); setDraggedId(null); },
+                  onDragEnd: () => setDraggedId(null),
+                  'data-dragged': draggedId === widget.id || undefined
+                }}
+              />
+            ))}
+          </div>
+        </>
+      )}
+
+      {panel?.type === 'widget' && <WidgetForm widget={panel.widget} columns={numberColumns} onSave={saveWidget} onClose={() => setPanel(null)} />}
+      {panel?.type === 'new' && <DashboardForm boards={boards} onSave={createDashboard} onClose={() => setPanel(null)} />}
+      {panel?.type === 'dashboard' && (
+        <DashboardForm
+          dashboard={dashboard} boards={boards} onClose={() => setPanel(null)}
+          onSave={async (values) => { const isSaved = await save(values); if (isSaved) { setFilters({}); setPanel(null); } return isSaved; }}
         />
       )}
-
-      {!loading && !error && (
-        sidebarHidden ? (
-          /* Single-Screen Zero-Scroll Dashboard Layout */
-          <div className="dashboard-fit-wrapper">
-            {/* Compact KPI Ribbon */}
-            <div className="dashboard-kpi-ribbon" role="region" aria-label="Key Performance Indicators">
-              <div className="kpi-ribbon-item">
-                <span className="kpi-ribbon-label">Total</span>
-                <span className="kpi-ribbon-value">{metrics.totalTasks || 0}</span>
-              </div>
-              <div className="kpi-ribbon-item">
-                <span className="kpi-ribbon-label">Pending</span>
-                <span className="kpi-ribbon-value pending">{metrics.pending || 0}</span>
-              </div>
-              <div className="kpi-ribbon-item">
-                <span className="kpi-ribbon-label">In Progress</span>
-                <span className="kpi-ribbon-value in-progress">{metrics.inProgress || 0}</span>
-              </div>
-              <div className="kpi-ribbon-item">
-                <span className="kpi-ribbon-label">In Review</span>
-                <span className="kpi-ribbon-value in-review">{metrics.inReview || 0}</span>
-              </div>
-              <div className="kpi-ribbon-item">
-                <span className="kpi-ribbon-label">Completed</span>
-                <span className="kpi-ribbon-value completed">{metrics.completed || 0}</span>
-              </div>
-              <div className="kpi-ribbon-item">
-                <span className="kpi-ribbon-label">Overdue</span>
-                <span className="kpi-ribbon-value overdue">{metrics.overdue || 0}</span>
-              </div>
-              <div className="kpi-ribbon-item">
-                <span className="kpi-ribbon-label">WhatsApp Drafts</span>
-                <span className="kpi-ribbon-value drafts">{pendingDrafts.length}</span>
-              </div>
-              <div className="kpi-ribbon-item">
-                <span className="kpi-ribbon-label">Groups</span>
-                <span className="kpi-ribbon-value groups">{groups.filter((g) => g.isMonitored).length}</span>
-              </div>
-              <div className="kpi-ribbon-item" style={{ marginLeft: 'auto' }}>
-                <span className="kpi-ribbon-label">API</span>
-                <StatusBadge
-                  status={apiStatus?.status === 'healthy' ? 'healthy' : apiStatus?.status === 'degraded' ? 'degraded' : 'offline'}
-                  label={apiStatus?.status === 'healthy' ? 'ONLINE' : 'OFFLINE'}
-                />
-              </div>
-            </div>
-
-            {/* 3-Column Zero-Scroll Grid */}
-            <div className="dashboard-grid-fit">
-              {/* Column 1: Tasks Feed */}
-              <div className="fit-column">
-                {renderRecentActivity(true)}
-                {renderUpcomingDeadlines(true)}
-              </div>
-
-              {/* Column 2: Workload & Navigation */}
-              <div className="fit-column">
-                {renderStatusDistribution(true)}
-                {renderWorkspaceModules(true)}
-              </div>
-
-              {/* Column 3: WhatsApp Automation */}
-              {WHATSAPP_TASKS && (
-                <div className="fit-column fit-column-wide">
-                  {renderPendingDrafts(true)}
-                  {renderWhatsAppGroups(true)}
-                </div>
-              )}
-            </div>
-          </div>
-        ) : (
-          /* Standard Flowing Dashboard Layout */
-          <>
-            <section className="welcome-banner" aria-label="Single-User Workspace Overview Banner">
-              <div className="banner-content">
-                <div className="banner-badge">
-                  <Sparkles size={14} className="banner-badge-icon" />
-                  <span>Single-User Mode • Private Workspace</span>
-                </div>
-                <h2 className="banner-title">Personal Workspace Operations</h2>
-                <p className="banner-text">
-                  Your private task workspace with real-time tracking, calendar, kanban, and audited deliverables.
-                </p>
-              </div>
-              <div className="banner-meta">
-                <div className="banner-stat">
-                  <span className="banner-stat-label">API Health</span>
-                  <span className="banner-stat-value">
-                    <StatusBadge
-                      status={apiStatus?.status === 'healthy' ? 'healthy' : apiStatus?.status === 'degraded' ? 'degraded' : 'offline'}
-                    />
-                  </span>
-                </div>
-                <div className="banner-stat">
-                  <span className="banner-stat-label">Active Projects</span>
-                  <span className="banner-stat-value">{metrics.totalProjects || 0}</span>
-                </div>
-              </div>
-            </section>
-
-            <section className="stats-grid" aria-label="Task Status Summary">
-              {summaryCards.map((metric) => (
-                <StatCard
-                  key={metric.title}
-                  title={metric.title}
-                  value={metric.value}
-                  icon={metric.icon}
-                  variant={metric.variant}
-                  badgeText={metric.badgeText}
-                  description={metric.description}
-                  isSetupState={metric.isSetupState}
-                />
-              ))}
-            </section>
-
-            <section className="dashboard-grid">
-              {renderRecentActivity(false)}
-              {renderUpcomingDeadlines(false)}
-              {renderStatusDistribution(false)}
-              {renderWorkspaceModules(false)}
-              {WHATSAPP_TASKS && renderWhatsAppGroups(false)}
-              {WHATSAPP_TASKS && renderPendingDrafts(false)}
-            </section>
-          </>
-        )
-      )}
-
-      {/* System Status Modal */}
-      <Modal
-        isOpen={isHealthModalOpen}
-        onClose={() => setIsHealthModalOpen(false)}
-        title="System Architecture & Health"
-        footer={
-          <Button variant="primary" onClick={() => setIsHealthModalOpen(false)}>
-            Close Overview
-          </Button>
-        }
-      >
-        <div className="system-health-modal-body">
-          <p className="health-modal-intro">
-            Live infrastructure diagnostics for the PixxTechnologiees Task Manager backend.
-          </p>
-
-          <div className="health-spec-list">
-            <div className="health-spec-item">
-              <div className="spec-item-left">
-                <Server size={18} className="spec-icon" />
-                <div>
-                  <strong>Backend API</strong>
-                  <p className="spec-sub">Express server on Node.js</p>
-                </div>
-              </div>
-              <StatusBadge
-                status={apiStatus?.status === 'healthy' ? 'healthy' : apiStatus?.status === 'degraded' ? 'degraded' : 'offline'}
-                label={apiStatus?.status ? apiStatus.status.toUpperCase() : 'CHECKING'}
-              />
-            </div>
-
-            <div className="health-spec-item">
-              <div className="spec-item-left">
-                <Database size={18} className="spec-icon" />
-                <div>
-                  <strong>MongoDB Database</strong>
-                  <p className="spec-sub">Mongoose ODM driver</p>
-                </div>
-              </div>
-              <StatusBadge
-                status={apiStatus?.database?.connected ? 'healthy' : 'offline'}
-                label={apiStatus?.database?.connected ? 'CONNECTED' : 'DISCONNECTED'}
-              />
-            </div>
-
-            <div className="health-spec-item">
-              <div className="spec-item-left">
-                <Cloud size={18} className="spec-icon" />
-                <div>
-                  <strong>Cloudinary Storage</strong>
-                  <p className="spec-sub">Secure image & attachment backend service</p>
-                </div>
-              </div>
-              <StatusBadge
-                status={apiStatus?.services?.cloudinary?.configured ? 'healthy' : 'pending'}
-                label={apiStatus?.services?.cloudinary?.configured ? 'READY' : 'PENDING CREDENTIALS'}
-              />
-            </div>
-
-            <div className="health-spec-item">
-              <div className="spec-item-left">
-                <Layers size={18} className="spec-icon" />
-                <div>
-                  <strong>Environment</strong>
-                  <p className="spec-sub">Runtime execution environment</p>
-                </div>
-              </div>
-              <span className="env-pill">{apiStatus?.environment || 'development'}</span>
-            </div>
-          </div>
-        </div>
-      </Modal>
-
-      {/* Review & Approval Modal */}
-      {selectedDraft && (
-        <Modal
-          isOpen={isReviewModalOpen}
-          onClose={() => !submittingApproval && setIsReviewModalOpen(false)}
-          title="Review & Approve Task Draft"
-          maxWidth="700px"
-        >
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-            {/* Original WhatsApp Message Callout */}
-            <div
-              style={{
-                background: 'var(--bg-subtle, #f8fafc)',
-                border: '1px solid var(--border-color, #e2e8f0)',
-                borderRadius: '8px',
-                padding: '0.75rem 1rem'
-              }}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
-                <span style={{ fontSize: '0.8rem', fontWeight: 600, color: '#64748b', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                  <MessageSquare size={14} />
-                  ORIGINAL WHATSAPP MESSAGE
-                </span>
-                <Button
-                  variant="ghost"
-                  size="small"
-                  icon={Copy}
-                  onClick={() => handleCopyMessage(selectedDraft.rawMessageText)}
-                >
-                  Copy
-                </Button>
-              </div>
-
-              <div
-                style={{
-                  fontSize: '0.875rem',
-                  color: '#1e293b',
-                  whiteSpace: 'pre-wrap',
-                  maxHeight: '120px',
-                  overflowY: 'auto'
-                }}
-              >
-                {selectedDraft.rawMessageText}
-              </div>
-
-              <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: '0.5rem' }}>
-                From: <strong>{selectedDraft.senderName || selectedDraft.senderJid}</strong> in{' '}
-                <strong>{selectedDraft.groupName || selectedDraft.groupJid}</strong> &bull;{' '}
-                {new Date(selectedDraft.messageTimestamp).toLocaleString()}
-              </div>
-            </div>
-
-            {/* Missing Info Warning */}
-            {selectedDraft.aiExtraction?.missingInformation?.length > 0 && (
-              <div
-                style={{
-                  background: '#fffbeb',
-                  border: '1px solid #fde68a',
-                  borderRadius: '6px',
-                  padding: '0.75rem',
-                  fontSize: '0.85rem',
-                  color: '#92400e',
-                  display: 'flex',
-                  alignItems: 'flex-start',
-                  gap: '0.5rem'
-                }}
-              >
-                <AlertTriangle size={16} style={{ marginTop: '2px', flexShrink: 0 }} />
-                <div>
-                  <strong>Missing details flagged by AI:</strong>
-                  <ul style={{ margin: '0.25rem 0 0 1.25rem', padding: 0 }}>
-                    {selectedDraft.aiExtraction.missingInformation.map((m, idx) => (
-                      <li key={idx}>{m}</li>
-                    ))}
-                  </ul>
-                </div>
-              </div>
-            )}
-
-            {/* AI Reasoning Callout */}
-            {selectedDraft.aiExtraction?.reason && (
-              <div
-                style={{
-                  background: '#f8fafc',
-                  border: '1px solid #e2e8f0',
-                  borderRadius: '6px',
-                  padding: '0.6rem 0.75rem',
-                  fontSize: '0.825rem',
-                  color: '#475569',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '0.5rem'
-                }}
-              >
-                <Bot size={16} color="#6366f1" style={{ flexShrink: 0 }} />
-                <div>
-                  <strong>Gemini AI Reasoning ({selectedDraft.aiExtraction?.modelUsed || 'gemini-2.5-flash'}):</strong>{' '}
-                  {selectedDraft.aiExtraction.reason}
-                </div>
-              </div>
-            )}
-
-            {/* Editable Fields Form */}
-            <FormField
-              id="edit-draft-title"
-              label="Task Title"
-              value={editTitle}
-              onChange={(e) => setEditTitle(e.target.value)}
-              placeholder="e.g. Update UK property expense tracker"
-              required
-            />
-
-            <FormField
-              id="edit-draft-desc"
-              label="Task Description"
-              as="textarea"
-              rows={3}
-              value={editDescription}
-              onChange={(e) => setEditDescription(e.target.value)}
-              placeholder="Detailed instructions..."
-            />
-
-            <div style={{ marginBottom: '1rem' }}>
-              <div>
-                <label className="form-label" style={{ display: 'block', fontSize: '0.875rem', fontWeight: 500, marginBottom: '0.25rem' }}>
-                  Priority
-                </label>
-                <select
-                  className="form-input"
-                  value={editPriority}
-                  onChange={(e) => setEditPriority(e.target.value)}
-                  style={{
-                    width: '100%',
-                    padding: '0.5rem',
-                    borderRadius: '6px',
-                    border: '1px solid var(--border-color, #cbd5e1)'
-                  }}
-                >
-                  <option value="Low">Low</option>
-                  <option value="Medium">Medium</option>
-                  <option value="High">High</option>
-                  <option value="Urgent">Urgent</option>
-                </select>
-              </div>
-            </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
-              <FormField
-                id="edit-draft-start"
-                label="Start Date"
-                type="date"
-                value={editStartDate}
-                onChange={(e) => setEditStartDate(e.target.value)}
-              />
-
-              <FormField
-                id="edit-draft-due"
-                label="Due Date"
-                type="date"
-                value={editDueDate}
-                onChange={(e) => setEditDueDate(e.target.value)}
-                helperText={selectedDraft.aiExtraction?.dateInterpretation || ''}
-              />
-            </div>
-
-            <div style={{ marginBottom: '1rem' }}>
-              <label className="form-label" style={{ display: 'block', fontSize: '0.875rem', fontWeight: 500, marginBottom: '0.25rem' }}>
-                Assigned Contact (WhatsApp Notifications)
-              </label>
-              <select
-                className="form-input"
-                value={editContactId}
-                onChange={(e) => {
-                  const chosenId = e.target.value;
-                  setEditContactId(chosenId);
-                  const found = contacts.find((c) => c._id === chosenId);
-                  if (found) {
-                    setEditAssigneeName(found.fullName);
-                    if (found.whatsappNumber) setEditAssigneePhone(found.whatsappNumber);
-                  }
-                }}
-                style={{
-                  width: '100%',
-                  padding: '0.5rem',
-                  borderRadius: '6px',
-                  border: '1px solid var(--border-color, #cbd5e1)'
-                }}
-              >
-                <option value="">Unassigned (or enter custom name below)</option>
-                {contacts.filter((c) => c.isActive).map((c) => (
-                  <option key={c._id} value={c._id}>
-                    {c.fullName} ({c.whatsappNumber})
-                  </option>
-                ))}
-              </select>
-              <p style={{ fontSize: '0.75rem', color: '#64748b', marginTop: '0.25rem' }}>
-                Select a team contact to link the task and deliver WhatsApp deadline reminders.
-              </p>
-            </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
-              <FormField
-                id="edit-draft-assignee-name"
-                label="Assignee Name"
-                value={editAssigneeName}
-                onChange={(e) => setEditAssigneeName(e.target.value)}
-                placeholder="e.g. Rizwan"
-                helperText="Matched against workspace users or contacts"
-              />
-
-              <FormField
-                id="edit-draft-assignee-phone"
-                label="Assignee WhatsApp Phone"
-                type="tel"
-                value={editAssigneePhone}
-                onChange={(e) => setEditAssigneePhone(e.target.value)}
-                placeholder="e.g. +447123456789"
-                helperText="Optional phone for WhatsApp task alert"
-              />
-            </div>
-
-            {/* Modal Actions */}
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                paddingTop: '1rem',
-                borderTop: '1px solid var(--border-color, #e2e8f0)',
-                flexWrap: 'wrap',
-                gap: '0.5rem'
-              }}
-            >
-              <Button
-                variant="danger"
-                icon={XCircle}
-                onClick={handleReject}
-                isLoading={submittingApproval}
-              >
-                Reject Draft
-              </Button>
-
-              <div style={{ display: 'flex', gap: '0.5rem' }}>
-                <Button
-                  variant="ghost"
-                  onClick={() => setIsReviewModalOpen(false)}
-                  disabled={submittingApproval}
-                >
-                  Cancel
-                </Button>
-                <Button
-                  variant="primary"
-                  icon={CheckCircle2}
-                  onClick={handleApprove}
-                  isLoading={submittingApproval}
-                  style={{ background: '#16a34a', borderColor: '#16a34a', color: '#fff' }}
-                >
-                  Approve & Create Task
-                </Button>
-              </div>
-            </div>
-          </div>
-        </Modal>
-      )}
+      {selection && dashboard && <ItemsModal dashboardId={id} selection={selection} filters={filters} version={version} onOpenTask={setOpenTaskId} onClose={() => setSelection(null)} />}
+      <TaskDetailsModal isOpen={Boolean(openTaskId)} taskId={openTaskId} onClose={() => setOpenTaskId(null)} onTaskUpdated={refresh} onTaskDeleted={refresh} />
     </PageContainer>
   );
 };
