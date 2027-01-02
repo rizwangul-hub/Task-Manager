@@ -5,6 +5,7 @@ import { Project } from '../models/project.model.js';
 import { Task } from '../models/task.model.js';
 import { loadTaskStatuses } from '../models/taskStatus.model.js';
 import { User, USER_ROLES } from '../models/user.model.js';
+import { loginForContact } from '../services/loginMatch.service.js';
 import { DEFAULT_WIDGETS, MAX_BOARDS, parseWidgets, taskFigures } from '../services/dashboard.service.js';
 import { AppError } from '../middleware/errorHandler.js';
 
@@ -64,8 +65,8 @@ const loadFigures = async (dashboard, { board, person }) => {
   const [statuses, boards, contacts, users] = await Promise.all([
     loadTaskStatuses(),
     Project.find({ isArchived: { $ne: true } }).select('name').sort({ name: 1 }).lean(),
-    Contact.find().select('fullName user').lean(),
-    User.find().select('name').lean()
+    Contact.find().select('fullName email user').lean(),
+    User.find().select('name email alertEmail').lean()
   ]);
   const chosen = dashboard.boards.map(String);
   const available = boards.filter(({ _id }) => !chosen.length || chosen.includes(String(_id)));
@@ -74,15 +75,21 @@ const loadFigures = async (dashboard, { board, person }) => {
   // Items without a board belong to "every board" only
   const scope = board || chosen.length ? { project: inBoards } : { $or: [{ project: inBoards }, { project: null }] };
   const tasks = await Task.find({ isArchived: false, parentTask: null, ...scope })
-    .select('title status priority dueDate createdAt completedAt project groupTitle assignedContact assignees customFields.key customFields.value')
+    .select('importId title status priority dueDate createdAt completedAt project groupTitle assignedContact assignees customFields.key customFields.value')
     .sort({ _id: -1 })
     .limit(MAX_TASKS + 1)
     .lean();
+  // The same rule that decides whose alerts go where, so a person is counted once
+  const contactOfUser = new Map();
+  for (const contact of contacts) {
+    const login = loginForContact(contact, users);
+    if (login && !contactOfUser.has(String(login._id))) contactOfUser.set(String(login._id), String(contact._id));
+  }
   const names = {
     boards: new Map(boards.map(({ _id, name }) => [String(_id), name])),
     contacts: new Map(contacts.map(({ _id, fullName }) => [String(_id), fullName])),
     users: new Map(users.map(({ _id, name }) => [String(_id), name])),
-    contactOfUser: new Map(contacts.filter(({ user }) => user).map(({ _id, user }) => [String(user), String(_id)]))
+    contactOfUser
   };
   const everyone = taskFigures(tasks.slice(0, MAX_TASKS), { statuses, names });
   return {

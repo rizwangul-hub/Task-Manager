@@ -88,6 +88,13 @@ test('dashboard: battery, workload, trend and list', () => {
   assert.deepEqual([list.items[0].board, list.items[0].people], ['Shop', ['Bilal']]);
 });
 
+test('dashboard: the moment of an import is not a week in the trend', () => {
+  const imported = (createdAt, more) => task('Old', 'Done', { _id: mongoose.Types.ObjectId.createFromTime(now / 1000), importId: 'm:1', createdAt, completedAt: createdAt, ...more });
+  const list = [imported(now), imported(day('2027-01-05')), imported(now, { importId: undefined })];
+  const { rows } = taskFigures(list, { statuses: DEFAULT_STATUSES, names, now }).answer({ type: 'trend', weeks: 8 });
+  assert.deepEqual(rows.at(-1), { key: '2027-01-04', added: 2, finished: 2 });
+});
+
 test('dashboard: the items behind a part add up to its number', () => {
   for (const by of ['status', 'person', 'board', 'group', 'priority', 'dueMonth']) {
     for (const row of figures.answer({ type: 'chart', show: 'open', by }).rows) {
@@ -143,14 +150,14 @@ test('dashboard: numbers come from its own boards, without subitems and binned i
   t.mock.method(Dashboard, 'findById', () => chain(saved));
   t.mock.method(Dashboard, 'findOne', () => chain(null));
   t.mock.method(Project, 'find', () => chain([{ _id: rent, name: 'Rent' }, { _id: shop, name: 'Shop' }]));
-  t.mock.method(Contact, 'find', () => chain([{ _id: bilal, fullName: 'Bilal' }, { _id: sana, fullName: 'Sana', user: sanaLogin }]));
-  t.mock.method(User, 'find', () => chain([{ _id: ali, name: 'Ali' }]));
+  t.mock.method(Contact, 'find', () => chain([{ _id: bilal, fullName: 'Bilal' }, { _id: sana, fullName: 'Sana D', email: 'office@demo.co' }]));
+  t.mock.method(User, 'find', () => chain([{ _id: ali, name: 'Ali', email: 'ali@demo.co' }, { _id: sanaLogin, name: 'Sana Demo', email: 'sana@demo.co', alertEmail: 'office@demo.co' }]));
   const find = t.mock.method(Task, 'find', () => chain(tasks.filter(({ project }) => project === shop)));
   const params = { id: String(saved._id) };
   const { body } = await call(dashboardController.getData, { params });
   assert.deepEqual(find.mock.calls[0].arguments[0], { isArchived: false, parentTask: null, project: { $in: [shop] } });
   assert.equal(body.data.results.n.value, 3);
-  assert.deepEqual(body.data.people.map(({ label }) => label), ['Ali', 'Bilal', 'Sana']);
+  assert.deepEqual(body.data.people.map(({ label }) => label), ['Ali', 'Bilal', 'Sana D']);
   assert.deepEqual(body.data.boards.map(({ name }) => name), ['Shop']);
 
   const onePerson = await call(dashboardController.getData, { params, query: { person: `contact:${sana}` } });

@@ -11,6 +11,7 @@ export const MAX_WIDGETS = 30;
 export const MAX_BOARDS = 100;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+const IMPORT_MS = 5 * 60 * 1000;
 const SOON_DAYS = 7;
 const MAX_ROWS = 12;
 const LISTED_ITEMS = 6;
@@ -61,6 +62,12 @@ const weekOf = (date) => {
   const day = dayOf(date);
   return day - ((new Date(day).getUTCDay() + 6) % 7) * DAY_MS;
 };
+/**
+ * An imported item without a date of its own got the moment of the import instead. That is not
+ * when it was added or finished, so the trend leaves it out.
+ */
+const isImportMoment = (task, date) => Boolean(task.importId) &&
+  Math.abs(new Date(date) - task._id.getTimestamp()) < IMPORT_MS;
 const weekKey = (time) => new Date(time).toISOString().slice(0, 10);
 
 /**
@@ -106,8 +113,8 @@ export const taskFigures = (tasks, { statuses, names, now = new Date() }) => {
       return [[month, month === 'none' ? 'No date' : month]];
     },
     category: (task) => [[categoryOf(task), categoryOf(task)]],
-    added: (task) => [[weekKey(weekOf(task.createdAt)), '']],
-    finished: (task) => (isDone(task) && task.completedAt ? [[weekKey(weekOf(task.completedAt)), '']] : [])
+    added: (task) => (isImportMoment(task, task.createdAt) ? [] : [[weekKey(weekOf(task.createdAt)), '']]),
+    finished: (task) => (isDone(task) && task.completedAt && !isImportMoment(task, task.completedAt) ? [[weekKey(weekOf(task.completedAt)), '']] : [])
   };
 
   const valueOf = (task, column) => {
