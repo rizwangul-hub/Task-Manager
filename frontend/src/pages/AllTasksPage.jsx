@@ -50,6 +50,7 @@ import {
   CheckSquare,
   MoreHorizontal,
   SlidersHorizontal,
+  ListFilter,
   Zap
 } from 'lucide-react';
 
@@ -140,6 +141,15 @@ export const AllTasksPage = () => {
   // Phones show the board first; its tools open with two buttons
   const [phoneTools, setPhoneTools] = useState('');
   const [isSelecting, setIsSelecting] = useState(false);
+  const [toolbarSlot, setToolbarSlot] = useState(null); // the board's own tools go in the same row
+  const [isFilterOpen, setIsFilterOpen] = useState(false);
+  const filterRef = useRef(null);
+  useEffect(() => {
+    if (!isFilterOpen) return undefined;
+    const close = (event) => { if (!filterRef.current?.contains(event.target)) setIsFilterOpen(false); };
+    window.addEventListener('mousedown', close);
+    return () => window.removeEventListener('mousedown', close);
+  }, [isFilterOpen]);
   const togglePhoneTools = (tools) => setPhoneTools((current) => (current === tools ? '' : tools));
   const [isDetailsOpen, setIsDetailsOpen] = useState(false);
 
@@ -781,10 +791,12 @@ export const AllTasksPage = () => {
     }
   };
 
+  const filterCount = [statusFilter, priorityFilter, dueFilter].filter(Boolean).length;
+
   return (
     <PageContainer
       title={boardName}
-      className={`board-page ${phoneTools ? `shows-${phoneTools}` : ''} ${isSelecting ? 'is-selecting' : ''}`}
+      className={`board-page is-${viewMode} ${phoneTools ? `shows-${phoneTools}` : ''} ${isSelecting ? 'is-selecting' : ''}`}
       actions={
         <>
         <div className="phone-tools mobile-only">
@@ -872,7 +884,8 @@ export const AllTasksPage = () => {
           <input
             type="text"
             className="search-input"
-            placeholder="Search this board"
+            placeholder="Search"
+            aria-label="Search this board"
             value={search}
             onChange={(e) => {
               setSearch(e.target.value);
@@ -881,60 +894,55 @@ export const AllTasksPage = () => {
           />
         </div>
 
+        <div className="board-toolbar-slot" ref={setToolbarSlot} />
+
         <div className="toolbar-filters-wrap">
-          {/* Status Filter */}
-          <select
-            className="filter-select"
-            value={statusFilter}
-            onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}
-            aria-label="Filter by status"
-          >
-            <option value="">All Statuses</option>
-            <StatusOptions current={statusFilter} />
-          </select>
+          <span className="tool-filter" ref={filterRef}>
+            <button type="button" className={`board-tool ${filterCount ? 'is-on' : ''}`} aria-expanded={isFilterOpen} onClick={() => setIsFilterOpen((open) => !open)}>
+              <ListFilter size={16} /> Filter{filterCount > 0 && ` / ${filterCount}`}
+            </button>
+            {isFilterOpen && (
+              <div className="board-columns-popover board-filter-popover">
+                <strong>Filter this board</strong>
+                <button type="button" className="sheet-done mobile-only" onClick={() => setIsFilterOpen(false)}>Done</button>
+                <label>
+                  <span>Status</span>
+                  <select value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}>
+                    <option value="">Any status</option>
+                    <StatusOptions current={statusFilter} />
+                  </select>
+                </label>
+                <label>
+                  <span>Priority</span>
+                  <select value={priorityFilter} onChange={(e) => { setPriorityFilter(e.target.value); setPage(1); }}>
+                    <option value="">Any priority</option>
+                    {['Low', 'Medium', 'High', 'Urgent'].map((option) => <option key={option}>{option}</option>)}
+                  </select>
+                </label>
+                <label>
+                  <span>Date</span>
+                  <select value={dueFilter} onChange={(e) => { setDueFilter(e.target.value); setPage(1); }}>
+                    <option value="">Any date</option>
+                    <option value="overdue">Overdue</option>
+                    <option value="today">Due today</option>
+                    <option value="week">Next 7 days</option>
+                    <option value="none">No date</option>
+                  </select>
+                </label>
+              </div>
+            )}
+          </span>
 
-          {/* Priority Filter */}
-          <select
-            className="filter-select"
-            value={priorityFilter}
-            onChange={(e) => { setPriorityFilter(e.target.value); setPage(1); }}
-            aria-label="Filter by priority"
-          >
-            <option value="">All Priorities</option>
-            <option value="Low">Low</option>
-            <option value="Medium">Medium</option>
-            <option value="High">High</option>
-            <option value="Urgent">Urgent</option>
-          </select>
-
-
-
-          <select
-            className="filter-select"
-            value={dueFilter}
-            onChange={(e) => { setDueFilter(e.target.value); setPage(1); }}
-            aria-label="Filter by due date"
-          >
-            <option value="">Any date</option>
-            <option value="overdue">Overdue</option>
-            <option value="today">Due today</option>
-            <option value="week">Next 7 days</option>
-            <option value="none">No date</option>
-          </select>
-
-          {/* Grouping Select */}
           {viewMode === 'table' && (
-            <select
-              className="filter-select"
-              value={groupBy}
-              onChange={(e) => setGroupBy(e.target.value)}
-              aria-label="Group tasks by"
-            >
-              <option value="none">Group: None</option>
-              <option value="status">Group: Status</option>
-              <option value="priority">Group: Priority</option>
-              <option value="groupTitle">Group: Board groups</option>
-            </select>
+            <label className={`board-tool tool-group ${groupBy !== 'groupTitle' ? 'is-on' : ''}`}>
+              <Layers size={16} /> <span>Group by{{ status: ': Status', priority: ': Priority', none: ': None' }[groupBy]}</span>
+              <select value={groupBy} onChange={(e) => setGroupBy(e.target.value)} aria-label="Group items by">
+                <option value="groupTitle">Board groups</option>
+                <option value="status">Status</option>
+                <option value="priority">Priority</option>
+                <option value="none">No groups</option>
+              </select>
+            </label>
           )}
 
           {/* Clear Filters Action */}
@@ -1007,6 +1015,7 @@ export const AllTasksPage = () => {
             canAdd={canEditBoard(board)}
             onQuickCreate={handleBoardQuickCreate}
             newItemRequest={newItemRequest}
+            toolbarSlot={toolbarSlot}
             isOnePage={!projectFilter && totalPages > 1}
             onDeleteTask={handleDeleteTask}
             columns={columns.filter((column) => !column.project || column.project === projectFilter)}

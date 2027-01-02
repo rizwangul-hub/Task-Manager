@@ -1,6 +1,9 @@
 import React, { useRef, useState } from 'react';
 
-/** A new item is only a name: Enter adds it and stays ready for the next one, leaving the row adds it too. */
+/**
+ * A new item is only a name. Enter adds it and stays ready for the next one, leaving the row
+ * adds it too. The row under a group is always there; one opened with "New item" has `onClose`.
+ */
 const QuickCreateRow = ({ columnCount, onCreate, onClose }) => {
   const [title, setTitle] = useState('');
   const [saving, setSaving] = useState(false);
@@ -9,9 +12,10 @@ const QuickCreateRow = ({ columnCount, onCreate, onClose }) => {
 
   const save = async (isLeaving) => {
     const name = title.trim();
-    if (saving || isCancelled.current) return;
-    if (!name) {
-      if (isLeaving) onClose();
+    if (saving) return;
+    if (!name || isCancelled.current) {
+      isCancelled.current = false;
+      if (isLeaving) onClose?.();
       return;
     }
     setSaving(true);
@@ -19,29 +23,35 @@ const QuickCreateRow = ({ columnCount, onCreate, onClose }) => {
     setSaving(false);
     if (!isSaved) return;
     setTitle('');
-    if (isLeaving) onClose();
+    if (isLeaving) onClose?.();
     else input.current?.focus();
   };
 
   return (
-    <tr className="board-quick-create-row">
-      <td />
-      <td colSpan={columnCount - 1}>
+    <tr className={`board-quick-create-row ${onClose ? '' : 'is-fixed'}`}>
+      <td className="board-check-column"><input type="checkbox" disabled aria-hidden="true" /></td>
+      <td className="board-task-column">
         <form onSubmit={(event) => { event.preventDefault(); save(false); }}>
           <input
             ref={input}
-            autoFocus
+            autoFocus={Boolean(onClose)}
             aria-label="Name of the new item"
-            placeholder="Item name"
+            placeholder={onClose ? 'Item name' : '+ Add item'}
             maxLength={200}
             value={title}
             readOnly={saving}
             onChange={(event) => setTitle(event.target.value)}
             onBlur={() => save(true)}
-            onKeyDown={(event) => { if (event.key === 'Escape') { isCancelled.current = true; onClose(); } }}
+            onKeyDown={(event) => {
+              if (event.key !== 'Escape') return;
+              isCancelled.current = true;
+              setTitle('');
+              event.currentTarget.blur();
+            }}
           />
         </form>
       </td>
+      <td colSpan={columnCount - 2} />
     </tr>
   );
 };

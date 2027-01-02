@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { Pencil, Star } from 'lucide-react';
 import { useToast } from '../../hooks/useToast';
 import { formulaValue } from '../../utils/formula';
+import { formatWhatsAppNumber } from '../../utils/phone';
+import DateCell from './DateCell';
 import PeopleCell from './PeopleCell';
 
 const LinkCell = ({ label, value, disabled, onSave }) => {
@@ -54,6 +56,34 @@ const LinkCell = ({ label, value, disabled, onSave }) => {
   );
 };
 
+/** A phone number reads like one and can be called; the pencil changes it. */
+const PhoneCell = ({ label, value, disabled, onSave }) => {
+  const [isEditing, setIsEditing] = useState(false);
+  if (isEditing) {
+    return (
+      <input
+        autoFocus
+        className="board-custom-field"
+        aria-label={label}
+        defaultValue={value}
+        onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); if (event.key === 'Escape') setIsEditing(false); }}
+        onBlur={(event) => {
+          const next = event.target.value.trim() || null;
+          setIsEditing(false);
+          if (next !== value) onSave(next);
+        }}
+      />
+    );
+  }
+  const number = formatWhatsAppNumber(value);
+  return (
+    <span className="link-cell">
+      <a href={`tel:+${value.replace(/\D/g, '')}`}>{number.startsWith('+') ? number : `+${number}`}</a>
+      {!disabled && <button type="button" aria-label={`Edit ${label}`} onClick={() => setIsEditing(true)}><Pencil size={12} /></button>}
+    </span>
+  );
+};
+
 const BoardCustomCell = ({ task, column, columns, contacts, disabled, onSave }) => {
   const value = task.customFields?.find((item) => item.key === column.key)?.value ?? null;
   const label = `${column.label} for ${task.title}`;
@@ -64,6 +94,13 @@ const BoardCustomCell = ({ task, column, columns, contacts, disabled, onSave }) 
   }
   if (column.type === 'People') {
     return <PeopleCell label={label} value={value} contacts={contacts} disabled={disabled} onSave={onSave} />;
+  }
+  if (column.type === 'Date') {
+    return <DateCell label={label} value={value} disabled={disabled} onSave={onSave} />;
+  }
+  // With its country code, as WhatsApp needs it
+  if (column.type === 'Text' && /phone|mobile|whatsapp|number/i.test(column.label) && /^\+?[1-9]\d{10,14}$/.test(value)) {
+    return <PhoneCell label={label} value={value} disabled={disabled} onSave={onSave} />;
   }
   if (column.type === 'Link') {
     return <LinkCell label={label} value={value} disabled={disabled} onSave={onSave} />;
@@ -101,7 +138,7 @@ const BoardCustomCell = ({ task, column, columns, contacts, disabled, onSave }) 
     <input
       key={String(value)}
       className="board-custom-field"
-      type={column.type === 'Number' ? 'number' : column.type === 'Date' ? 'date' : 'text'}
+      type={column.type === 'Number' ? 'number' : 'text'}
       step={column.type === 'Number' ? 'any' : undefined}
       aria-label={label}
       defaultValue={value ?? ''}

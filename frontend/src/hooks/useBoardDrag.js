@@ -20,6 +20,7 @@ export const useBoardDrag = () => {
     const { pointerId } = event;
     const start = { x: event.clientX, y: event.clientY };
     const scroller = scrollerOf(handle);
+    const edge = scroller === document.scrollingElement ? 90 : scroller.getBoundingClientRect().top + 50;
     let point = start;
     let ghost = null;
     let target = null;
@@ -42,7 +43,7 @@ export const useBoardDrag = () => {
         setDrag({ kind, id, target: null });
         // Holding near the top or bottom scrolls the board along
         timer = setInterval(() => {
-          const step = point.y < 90 ? -14 : point.y > window.innerHeight - 60 ? 14 : 0;
+          const step = point.y < edge ? -14 : point.y > window.innerHeight - 60 ? 14 : 0;
           if (!step || kind === 'column') return;
           scroller.scrollBy(0, step);
           look();

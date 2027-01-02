@@ -7,6 +7,7 @@ import { taskController } from '../src/controllers/task.controller.js';
 import { BoardColumn } from '../src/models/boardColumn.model.js';
 import { BoardView } from '../src/models/boardView.model.js';
 import { Contact } from '../src/models/contact.model.js';
+import { Project } from '../src/models/project.model.js';
 import { Task } from '../src/models/task.model.js';
 
 const id = () => new mongoose.Types.ObjectId();
@@ -51,6 +52,7 @@ const useBoard = (t, positions) => {
     const query = { sort: (sort) => { found = found.sort(orderBy(sort)); return query; }, select: () => query, lean: async () => (found[0] ? { ...found[0] } : null) };
     return query;
   });
+  t.mock.method(Project, 'find', () => chain([]));
   t.mock.method(Task, 'updateMany', async (filter, update) => {
     if (update.$inc) tasks.filter((task) => matches(task, filter)).forEach((task) => { task.position += update.$inc.position; });
   });

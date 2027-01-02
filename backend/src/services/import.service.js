@@ -49,6 +49,7 @@ export const importBoard = async ({ board, people }, admin) => {
   const isNew = !project;
   project ??= await Project.create({
     importId: importId(board.id),
+    importOrderBase: Date.now(),
     name: board.name,
     description: board.description || '',
     projectKey: await freeProjectKey(board.name),
@@ -119,7 +120,7 @@ export const importTasks = async ({ boardId, items, people }, admin, now = new D
       customFields: columns
         .filter(({ key }) => item.fields[key] !== undefined)
         .map(({ key, label, type }) => ({ key, label, type, value: item.fields[key] })),
-      position: -now.getTime() + item.number,
+      position: item.number - (project.importOrderBase ?? now.getTime()),
       startDate: date(item.start),
       dueDate,
       completedAt: item.status === 'Done' ? date(item.updated) || createdAt : null,

@@ -10,6 +10,7 @@ import { Project } from '../src/models/project.model.js';
 import { Task } from '../src/models/task.model.js';
 import { User } from '../src/models/user.model.js';
 import { checkDeadlinesAndOverdue } from '../src/services/scheduler.service.js';
+import { repairImportOrder } from '../src/services/taskOrder.service.js';
 import { emailService } from '../src/services/email.service.js';
 
 const id = () => new mongoose.Types.ObjectId();
@@ -114,4 +115,31 @@ test('reminder emails skip logins that are off, and quiet tasks are never fetche
   assert.ok(sentTo.includes('on@demo.co'));
   assert.ok(!sentTo.includes('off@demo.co'));
   assert.deepEqual(queries[1].quietOverdue, { $ne: true });
+});
+
+test('an import in parts keeps one order, and boards imported before that are put right once', async (t) => {
+  const at = 1_798_630_918_000;
+  const objectId = (ms) => mongoose.Types.ObjectId.createFromTime(Math.floor(ms / 1000));
+  const project = { _id: id(), projectKey: 'GROU', importOrderBase: at };
+  const saved = [];
+  t.mock.method(Project, 'findOne', () => chain(project));
+  t.mock.method(BoardColumn, 'find', () => chain([]));
+  t.mock.method(Task, 'insertMany', async (docs) => { saved.push(...docs); });
+  const find = t.mock.method(Task, 'find', () => chain([]));
+  for (const number of [1, 51]) await call(importController.tasks, { boardId: '7', people: [], items: [item({ id: String(number), number, people: [] })] });
+  assert.deepEqual(saved.map(({ position }) => position), [1 - at, 51 - at]);
+
+  const late = at + 5000;
+  const rows = [
+    { _id: objectId(at), taskKey: 'GROU-1', position: 1 - at },
+    { _id: objectId(at), taskKey: 'GROU-2', position: 50.5 - at }, // dragged
+    { _id: objectId(late), taskKey: 'GROU-51', position: 51 - late }
+  ];
+  find.mock.mockImplementation(() => chain(rows));
+  t.mock.method(Project, 'find', () => chain([{ _id: project._id }]));
+  const write = t.mock.method(Task, 'bulkWrite', async () => ({}));
+  const mark = t.mock.method(Project, 'updateOne', async () => ({}));
+  await repairImportOrder();
+  assert.deepEqual(write.mock.calls[0].arguments[0].map(({ updateOne }) => [updateOne.filter._id, updateOne.update.$set.position]), [[rows[2]._id, 51 - at]]);
+  assert.deepEqual(mark.mock.calls[0].arguments[1], { $set: { importOrderBase: at } });
 });

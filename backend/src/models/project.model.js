@@ -33,6 +33,10 @@ const projectSchema = new mongoose.Schema(
       trim: true,
       match: [/^[A-Z0-9_-]{2,10}$/, 'Project key must be 2-10 alphanumeric characters']
     },
+    // Imported tasks are ordered from this moment on (ms), however many parts the import came in
+    importOrderBase: {
+      type: Number
+    },
     status: {
       type: String,
       enum: {

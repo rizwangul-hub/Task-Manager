@@ -105,6 +105,7 @@ test('members cannot open, change or comment on work that is not theirs', async 
   let task = { _id: id(), assignees: [], assignedContact: id(), project: { _id: id(), members: [], access: [] } };
   t.mock.method(Task, 'findById', () => chain(task));
   t.mock.method(Task, 'updateMany', async () => {});
+  t.mock.method(Project, 'find', () => chain([]));
   const request = (body = {}) => ({ user, params: { id: String(task._id) }, body });
   await assert.rejects(call(taskController.getTaskById, request()), { statusCode: 403 });
   await assert.rejects(call(commentController.getComments, request()), { statusCode: 403 });
