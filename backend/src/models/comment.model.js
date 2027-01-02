@@ -33,6 +33,10 @@ const commentSchema = new mongoose.Schema(
         ref: 'User'
       }
     ],
+    // Everyone who has opened the updates since this one was posted
+    seenBy: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
+    pinnedAt: { type: Date, default: null },
+    editedAt: { type: Date, default: null },
     attachments: [
       {
         url: String,

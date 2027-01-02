@@ -52,6 +52,13 @@ export const formatRelativeTime = (dateStr) => {
   return formatDate(dateStr);
 };
 
+/** When an update was written: month and year once it is from an earlier year, like "Feb 2025". */
+export const formatUpdateTime = (dateStr) => {
+  const d = new Date(dateStr);
+  const isOld = d.getFullYear() < new Date().getFullYear() && Date.now() - d.getTime() > 7 * 86400000;
+  return isOld ? d.toLocaleDateString('en-US', { month: 'short', year: 'numeric' }) : formatRelativeTime(dateStr);
+};
+
 export const formatMinutesToHours = (minutes = 0) => {
   const mins = Math.max(0, Math.round(Number(minutes) || 0));
   const hrs = Math.floor(mins / 60);

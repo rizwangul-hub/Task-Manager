@@ -456,6 +456,15 @@ export const emailService = {
       actionUrl
     }),
 
+    updateReminder: ({ taskTitle, taskKey, authorName, snippet, actionUrl }) => taskAlert({
+      subject: `[Reminder] ${taskKey}: ${taskTitle}`,
+      heading: 'Your reminder',
+      line: `You asked to be reminded of this update by ${authorName} on "${taskTitle}":`,
+      quote: snippet,
+      taskKey,
+      actionUrl
+    }),
+
     contactDueReminder: ({ contactName, taskTitle, taskKey, projectName, dueDate, isOverdue }) => {
       const title = String(taskTitle || '').replace(/[\r\n]+/g, ' ');
       const subject = `${isOverdue ? '[Overdue]' : '[Reminder]'} ${taskKey}: ${title}`;

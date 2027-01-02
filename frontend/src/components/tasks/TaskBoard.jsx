@@ -60,6 +60,7 @@ const TaskBoard = ({
   newItemRequest = 0,
   isOnePage = false,
   toolbarSlot,
+  openTaskId,
   onDeleteTask,
   selectedProjectId,
   contactFilter,
@@ -651,7 +652,7 @@ const TaskBoard = ({
                           const dropSide = drag?.kind === 'task' && drag.target?.anchorId === task._id && drag.id !== task._id ? drag.target.side : null;
                           return (
                             <React.Fragment key={task._id}>
-                            <tr data-task={task._id} className={`${selectedTaskIds.includes(task._id) ? 'is-selected' : ''} ${dropSide ? `is-drop-${dropSide}` : ''} ${drag?.id === task._id ? 'is-dragged' : ''}`}>
+                            <tr data-task={task._id} className={`${selectedTaskIds.includes(task._id) || openTaskId === task._id ? 'is-selected' : ''} ${dropSide ? `is-drop-${dropSide}` : ''} ${drag?.id === task._id ? 'is-dragged' : ''}`}>
                               <td className="board-check-column">
                                 {canManage && (
                                   <button

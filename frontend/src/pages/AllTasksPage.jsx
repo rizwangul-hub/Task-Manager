@@ -1016,6 +1016,7 @@ export const AllTasksPage = () => {
             onQuickCreate={handleBoardQuickCreate}
             newItemRequest={newItemRequest}
             toolbarSlot={toolbarSlot}
+            openTaskId={linkedTaskId || isDetailsOpen ? shownTaskId : null}
             isOnePage={!projectFilter && totalPages > 1}
             onDeleteTask={handleDeleteTask}
             columns={columns.filter((column) => !column.project || column.project === projectFilter)}

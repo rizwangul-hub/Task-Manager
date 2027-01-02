@@ -9,7 +9,29 @@ import { StoredFile } from '../models/storedFile.model.js';
 import { importId } from '../services/import.service.js';
 import { removeUnusedFiles } from './file.controller.js';
 import { runAutomations } from '../services/automation.service.js';
+import { UpdateReminder } from '../models/updateReminder.model.js';
+import { parseRemindAt } from '../services/updateReminder.service.js';
 import { AppError } from '../middleware/errorHandler.js';
+
+/** The update in the address and what this person may do with its task. */
+const findUpdate = async (req) => {
+  const { id, commentId } = req.params;
+  if (!mongoose.isValidObjectId(id) || !mongoose.isValidObjectId(commentId)) throw new AppError('Update not found.', 404);
+  const task = await Task.findById(id).populate('project', 'manager members access');
+  if (!task) throw new AppError('Task not found.', 404);
+  const access = await taskAccess(req.user, task);
+  if (!access) throw new AppError('Access denied.', 403);
+  const comment = await Comment.findOne({ _id: commentId, task: id });
+  if (!comment) throw new AppError('Update not found.', 404);
+  return { task, comment, access };
+};
+const wrap = (handler) => async (req, res, next) => {
+  try {
+    await handler(req, res);
+  } catch (error) {
+    next(error);
+  }
+};
 
 export const commentController = {
   /**
@@ -27,10 +49,17 @@ export const commentController = {
 
       if (!await taskAccess(req.user, task)) return next(new AppError('Access denied: You cannot view comments for this task.', 403));
 
-      const comments = await Comment.find({ task: id })
-        .sort({ createdAt: 1 })
-        .populate('author', 'name role')
-        .populate('likes', 'name');
+      // Opening the updates counts as seeing them
+      await Comment.updateMany({ task: id, seenBy: { $ne: req.user._id } }, { $addToSet: { seenBy: req.user._id } }, { timestamps: false });
+      const [comments, reminders] = await Promise.all([
+        Comment.find({ task: id })
+          .sort({ createdAt: 1 })
+          .populate('author', 'name role')
+          .populate('likes', 'name')
+          .populate('seenBy', 'name'),
+        UpdateReminder.find({ task: id, user: req.user._id }).select('comment remindAt').lean()
+      ]);
+      const remindAt = new Map(reminders.map((reminder) => [String(reminder.comment), reminder.remindAt]));
 
       const fileIds = comments.flatMap((comment) => (comment.importFiles || []).map(({ id: fileId }) => importId(fileId)));
       const here = new Set(fileIds.length ? await StoredFile.distinct('importId', { importId: { $in: fileIds } }) : []);
@@ -40,6 +69,7 @@ export const commentController = {
         data: {
           comments: comments.map((c) => {
             const comment = c.toJSON();
+            comment.remindAt = remindAt.get(String(comment._id)) || null;
             comment.importFiles = (comment.importFiles || []).map((file) => ({ ...file, isHere: here.has(importId(file.id)) }));
             return comment;
           })
@@ -88,7 +118,8 @@ export const commentController = {
         task: task._id,
         author: req.user._id,
         content: content.trim(),
-        parentComment: validParent
+        parentComment: validParent,
+        seenBy: [req.user._id]
       });
 
       // Audit log event
@@ -171,6 +202,48 @@ export const commentController = {
       next(error);
     }
   },
+
+  /** PATCH /api/tasks/:id/comments/:commentId. Only its author or an Admin changes what was written. */
+  editComment: wrap(async (req, res) => {
+    const content = typeof req.body?.content === 'string' ? req.body.content.trim() : '';
+    if (!content) throw new AppError('An update cannot be empty.', 400);
+    const { comment, access } = await findUpdate(req);
+    if (!canEdit(access) || (!comment.author.equals(req.user._id) && req.user.role !== USER_ROLES.ADMIN)) {
+      throw new AppError('You can only edit your own updates.', 403);
+    }
+    comment.content = content;
+    comment.editedAt = new Date();
+    await comment.save();
+    res.status(200).json({ status: 'success', data: { content, editedAt: comment.editedAt } });
+  }),
+
+  /** POST /api/tasks/:id/comments/:commentId/pin. A pinned update stays on top for everyone. */
+  togglePin: wrap(async (req, res) => {
+    const { comment, access } = await findUpdate(req);
+    if (!canEdit(access)) throw new AppError('You cannot pin updates on this task.', 403);
+    if (comment.parentComment) throw new AppError('Only an update can be pinned, not a reply.', 400);
+    const pinnedAt = comment.pinnedAt ? null : new Date();
+    await Comment.updateOne({ _id: comment._id }, { $set: { pinnedAt } }, { timestamps: false });
+    res.status(200).json({ status: 'success', data: { pinnedAt } });
+  }),
+
+  /** PUT /api/tasks/:id/comments/:commentId/reminder. Everyone sets their own. */
+  setReminder: wrap(async (req, res) => {
+    const remindAt = parseRemindAt(req.body?.remindAt);
+    const { comment } = await findUpdate(req);
+    await UpdateReminder.updateOne(
+      { user: req.user._id, comment: comment._id },
+      { $set: { remindAt, claimedAt: null, task: comment.task } },
+      { upsert: true }
+    );
+    res.status(200).json({ status: 'success', data: { remindAt } });
+  }),
+
+  cancelReminder: wrap(async (req, res) => {
+    if (!mongoose.isValidObjectId(req.params.commentId)) throw new AppError('Update not found.', 404);
+    await UpdateReminder.deleteOne({ user: req.user._id, comment: req.params.commentId });
+    res.status(200).json({ status: 'success', data: { remindAt: null } });
+  }),
 
   /**
    * Toggle like on a task update/comment

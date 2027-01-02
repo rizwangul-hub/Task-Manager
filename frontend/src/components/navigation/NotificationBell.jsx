@@ -49,7 +49,7 @@ const NotificationBell = ({ onOpen }) => {
   const open = (alert) => {
     if (!alert.isRead) markAsRead(alert._id);
     const taskId = alert.task?._id || alert.task;
-    const tabName = ['TASK_MENTION', 'TASK_COMMENT_ADDED'].includes(alert.type) ? '&tab=comments' : '';
+    const tabName = ['TASK_MENTION', 'TASK_COMMENT_ADDED', 'TASK_REMINDER'].includes(alert.type) ? '&tab=comments' : '';
     go(taskId ? `/all-tasks?task=${taskId}${tabName}` : '/notifications');
   };
 

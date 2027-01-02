@@ -109,6 +109,12 @@ export const taskService = {
     return apiClient.post(`/tasks/${taskId}/comments/${commentId}/like`);
   },
 
+  editComment: (taskId, commentId, content) => apiClient.patch(`/tasks/${taskId}/comments/${commentId}`, { content }),
+  togglePin: (taskId, commentId) => apiClient.post(`/tasks/${taskId}/comments/${commentId}/pin`),
+  setUpdateReminder: (taskId, commentId, remindAt) => (remindAt
+    ? apiClient.put(`/tasks/${taskId}/comments/${commentId}/reminder`, { remindAt })
+    : apiClient.delete(`/tasks/${taskId}/comments/${commentId}/reminder`)),
+
   deleteComment: async (taskId, commentId) => {
     return apiClient.delete(`/tasks/${taskId}/comments/${commentId}`);
   },

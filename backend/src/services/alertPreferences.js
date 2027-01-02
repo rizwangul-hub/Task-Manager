@@ -49,6 +49,8 @@ export const mergeAlertPreferences = (user, changes = {}) => {
 
 export const isAlertAllowed = (user, type, channel = 'in_app') => {
   const preferences = alertPreferencesOf(user);
+  // Someone asked for this one themselves
+  if (type === NOTIFICATION_TYPES.TASK_REMINDER) return channel !== 'email' || preferences.emailNotifications;
   const alert = ALERT_OF_TYPE[type];
   if (channel === 'email') return preferences.emailNotifications && Boolean(alert && preferences.email[alert]);
   return alert ? preferences[alert] : true;

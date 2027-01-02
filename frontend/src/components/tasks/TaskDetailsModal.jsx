@@ -7,7 +7,9 @@ import ErrorState from '../ui/ErrorState';
 import StatusBadge from '../ui/StatusBadge';
 import ItemColumns from './ItemColumns';
 import RepeatSettings from './RepeatSettings';
+import EmojiPicker from './EmojiPicker';
 import StoredFiles from './StoredFiles';
+import UpdateCard from './UpdateCard';
 import { statusOf, useStatuses } from '../../utils/statusStore';
 import { taskService } from '../../services/taskService';
 import { contactService } from '../../services/contactService';
@@ -37,8 +39,6 @@ import {
   ExternalLink,
   AlertCircle,
   X,
-  ThumbsUp,
-  CornerDownRight,
   AtSign,
   Bell,
   ChevronDown,
@@ -131,8 +131,6 @@ const ItemPanel = ({
   const [loadingComments, setLoadingComments] = useState(false);
   const [newComment, setNewComment] = useState('');
   const [submittingComment, setSubmittingComment] = useState(false);
-  const [replyDrafts, setReplyDrafts] = useState({});
-  const [submittingReplyId, setSubmittingReplyId] = useState(null);
   const [teamMembers, setTeamMembers] = useState([]);
   const [previewImage, setPreviewImage] = useState(null);
 
@@ -269,7 +267,6 @@ const ItemPanel = ({
       loadTask();
       loadComments();
       setActiveTab(initialTab);
-      setReplyDrafts({});
     }
   }, [isOpen, taskId, loadTask, loadComments, initialTab]);
 
@@ -357,33 +354,17 @@ const ItemPanel = ({
     }
   };
 
-  // Toggle Like on Update
-  const handleToggleLike = async (commentId) => {
-    try {
-      const res = await taskService.toggleCommentLike(taskId, commentId);
-      const likes = res.data?.likes || [];
-      setComments((prev) => prev.map((c) => (c._id === commentId ? { ...c, likes } : c)));
-    } catch (err) {
-      toast.error(err.message || 'Failed to update reaction.');
-    }
-  };
+  const handleChangeComment = (commentId, changes) => setComments((prev) => prev.map((c) => (c._id === commentId ? { ...c, ...changes, _id: commentId } : c)));
 
-  // Post Reply to an Update
-  const handleAddReply = async (e, parentId) => {
-    e.preventDefault();
-    const content = (replyDrafts[parentId] || '').trim();
-    if (!content) return;
-    setSubmittingReplyId(parentId);
+  const handleAddReply = async (parentId, content) => {
     try {
       const res = await taskService.createComment(taskId, content, parentId);
       setComments((prev) => [...prev, res.data.comment]);
-      setReplyDrafts((prev) => ({ ...prev, [parentId]: '' }));
-      if (onTaskUpdated) onTaskUpdated();
-      if (activeTab === 'activity') loadActivity();
+      onTaskUpdated?.();
+      return true;
     } catch (err) {
       toast.error(err.message || 'Failed to post reply.');
-    } finally {
-      setSubmittingReplyId(null);
+      return false;
     }
   };
 
@@ -430,6 +411,14 @@ const ItemPanel = ({
     ? content.split(new RegExp(`(@(?:${mentionNames.join('|')}))(?![\\p{L}\\p{N}])`, 'giu'))
       .map((part, index) => (index % 2 ? <span className="mention" key={index}>{part}</span> : part))
     : content);
+
+  const composerRef = useRef(null);
+  const insertEmoji = (emoji) => {
+    const field = composerRef.current;
+    const at = field?.selectionStart ?? newComment.length;
+    setNewComment(`${newComment.slice(0, at)}${emoji}${newComment.slice(field?.selectionEnd ?? at)}`);
+    requestAnimationFrame(() => { field?.focus(); field?.setSelectionRange(at + emoji.length, at + emoji.length); });
+  };
 
   const insertMention = (member) => {
     setNewComment((value) => value.replace(/(?:^|\s)@[^\s@]*$/, (match) => {
@@ -587,7 +576,9 @@ const ItemPanel = ({
   if (!isOpen) return null;
 
   const importedFiles = comments.flatMap((comment) => comment.importFiles || []);
-  const topLevelUpdates = comments.filter((c) => !c.parentComment).reverse();
+  const pinnedFirst = (a, b) => new Date(b.pinnedAt || 0) - new Date(a.pinnedAt || 0);
+  const topLevelUpdates = comments.filter((c) => !c.parentComment).reverse().sort(pinnedFirst);
+  const linkedUpdateId = new URLSearchParams(window.location.search).get('update');
   const repliesByParent = comments.reduce((acc, c) => {
     if (c.parentComment) {
       const pid = c.parentComment.toString();
@@ -969,6 +960,7 @@ const ItemPanel = ({
                     </div>
                   )}
                   <textarea
+                    ref={composerRef}
                     placeholder="Write an update and mention others with @"
                     value={newComment}
                     onChange={(e) => setNewComment(e.target.value)}
@@ -998,6 +990,7 @@ const ItemPanel = ({
                           disabled={uploadingFile}
                         />
                       </label>
+                      <EmojiPicker onPick={insertEmoji} />
                     </div>
                     <Button
                       type="submit"
@@ -1024,120 +1017,21 @@ const ItemPanel = ({
                       description="Write the first one above. Mention people with @ to let them know."
                     />
                   ) : (
-                    topLevelUpdates.map((comment) => {
-                      const canDelete = canManage || comment.author?._id === user?._id;
-                      const likes = comment.likes || [];
-                      const isLiked = user?._id && likes.some((like) => (like._id || like) === user._id);
-                      const replies = repliesByParent[comment._id] || [];
-                      const replyText = replyDrafts[comment._id] || '';
-
-                      return (
-                        <div key={comment._id} className="comment-card item-update-card">
-                          <div className="comment-header">
-                            <div className="comment-author-info">
-                              <span className="item-update-avatar">{initialsOf(comment.author?.name || 'U')}</span>
-                              <span className="comment-author-name">{comment.author?.name || 'User'}</span>
-                              <span className="comment-date">{formatRelativeTime(comment.createdAt)}</span>
-                            </div>
-                            {canDelete && (
-                              <button
-                                type="button"
-                                className="icon-delete-btn"
-                                onClick={() => handleDeleteComment(comment._id)}
-                                title="Delete update"
-                              >
-                                <Trash2 size={14} />
-                              </button>
-                            )}
-                          </div>
-
-                          {!(comment.importFiles?.length && comment.content.startsWith('Files: ')) && (
-                            <p className="comment-body">{withMentions(comment.content)}</p>
-                          )}
-                          {comment.importFiles?.length > 0 && <StoredFiles files={comment.importFiles} />}
-
-                          <div className="item-update-actions">
-                            <button
-                              type="button"
-                              className={`item-update-action-btn ${isLiked ? 'is-liked' : ''}`}
-                              aria-pressed={Boolean(isLiked)}
-                              title={likes.map((like) => like.name).filter(Boolean).join(', ') || undefined}
-                              onClick={() => handleToggleLike(comment._id)}
-                            >
-                              <ThumbsUp size={14} />
-                              <span>{likes.length > 0 ? `Like (${likes.length})` : 'Like'}</span>
-                            </button>
-                            {canEditTask(task) && (
-                              <button
-                                type="button"
-                                className="item-update-action-btn"
-                                onClick={(event) => event.currentTarget.closest('.item-update-card').querySelector('.item-inline-reply-form input')?.focus()}
-                              >
-                                <CornerDownRight size={14} />
-                                <span>Reply{replies.length > 0 ? ` (${replies.length})` : ''}</span>
-                              </button>
-                            )}
-                          </div>
-
-                          {replies.length > 0 && (
-                            <div className="item-replies-list">
-                              {replies.map((reply) => {
-                                const canDelReply = canManage || reply.author?._id === user?._id;
-                                return (
-                                  <div key={reply._id} className="item-reply-item">
-                                    <span className="item-reply-avatar">{initialsOf(reply.author?.name || 'U')}</span>
-                                    <div className="item-reply-content">
-                                      <div className="item-reply-meta">
-                                        <strong>{reply.author?.name || 'User'}</strong>
-                                        <span>{formatRelativeTime(reply.createdAt)}</span>
-                                        {canDelReply && (
-                                          <button
-                                            type="button"
-                                            className="icon-delete-btn"
-                                            onClick={() => handleDeleteComment(reply._id)}
-                                            title="Delete reply"
-                                          >
-                                            <Trash2 size={12} />
-                                          </button>
-                                        )}
-                                      </div>
-                                      <p>{withMentions(reply.content)}</p>
-                                    </div>
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          )}
-
-                          {canEditTask(task) && (
-                            <form
-                              className="item-inline-reply-form"
-                              onSubmit={(e) => handleAddReply(e, comment._id)}
-                            >
-                              <span className="item-reply-avatar is-self">{initialsOf(user?.name || 'U')}</span>
-                              <input
-                                type="text"
-                                aria-label={`Reply to ${comment.author?.name || 'this update'}`}
-                                placeholder="Write a reply and mention others with @"
-                                value={replyText}
-                                onChange={(e) => setReplyDrafts((prev) => ({ ...prev, [comment._id]: e.target.value }))}
-                                disabled={submittingReplyId === comment._id}
-                              />
-                              {replyText.trim() && (
-                                <Button
-                                  type="submit"
-                                  variant="primary"
-                                  size="sm"
-                                  isLoading={submittingReplyId === comment._id}
-                                >
-                                  Reply
-                                </Button>
-                              )}
-                            </form>
-                          )}
-                        </div>
-                      );
-                    })
+                    topLevelUpdates.map((comment) => (
+                      <UpdateCard
+                        key={comment._id}
+                        taskId={taskId}
+                        comment={comment}
+                        replies={repliesByParent[comment._id] || []}
+                        canEdit={canEditTask(task)}
+                        canManage={canManage}
+                        isLinked={comment._id === linkedUpdateId}
+                        withMentions={withMentions}
+                        onChange={handleChangeComment}
+                        onDelete={handleDeleteComment}
+                        onReply={handleAddReply}
+                      />
+                    ))
                   )}
                 </div>
               )}

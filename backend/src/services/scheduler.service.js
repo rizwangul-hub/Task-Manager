@@ -10,6 +10,7 @@ import { taskAssignmentEmailService } from './taskAssignmentEmail.service.js';
 import { runDateAutomations, runOverdueAutomations } from './automation.service.js';
 import { runRepeatSchedules } from './repeat.service.js';
 import { runDateAlerts } from './dateAlert.service.js';
+import { runUpdateReminders } from './updateReminder.service.js';
 import { whatsappReminderService } from './whatsappReminder.service.js';
 import { formatDay, startOfDay } from '../utils/day.js';
 import { isAlertAllowed } from './alertPreferences.js';
@@ -19,6 +20,7 @@ import { alertAddress, loginForContact } from './loginMatch.service.js';
 
 let cronTask = null;
 let taskWhatsAppOutboxTimer = null;
+let updateReminderTimer = null;
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -376,6 +378,12 @@ export const schedulerService = {
       .catch((error) => logger.error('[DATE_ALERT] Date alerts check failed:', error));
     void Promise.all([firstCheck, sendDateAlerts()]).then(() => whatsappReminderService.deliver());
 
+    const sendUpdateReminders = () => runUpdateReminders()
+      .catch((error) => logger.error('[UPDATE_REMINDER] Check failed:', error));
+    void sendUpdateReminders();
+    updateReminderTimer = setInterval(sendUpdateReminders, 60 * 1000);
+    updateReminderTimer.unref?.();
+
     cronTask = cron.schedule(
       cronExpr,
       async () => {
@@ -406,6 +414,8 @@ export const schedulerService = {
       clearInterval(taskWhatsAppOutboxTimer);
       taskWhatsAppOutboxTimer = null;
     }
+    clearInterval(updateReminderTimer);
+    updateReminderTimer = null;
     if (cronTask) {
       cronTask.stop();
       cronTask = null;

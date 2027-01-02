@@ -119,6 +119,7 @@ export const NotificationsPage = () => {
         return <MessageSquare size={18} className="notif-type-icon comment" />;
       case 'TASK_OVERDUE':
         return <AlertTriangle size={18} className="notif-type-icon overdue" />;
+      case 'TASK_REMINDER':
       case 'DEADLINE_NEAR':
       case 'TASK_UPCOMING_DUE':
       case 'TASK_DUE_DATE_CHANGED':

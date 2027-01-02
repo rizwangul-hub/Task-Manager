@@ -67,6 +67,10 @@ router.get('/:id/activity', taskEventController.getTaskActivity);
 router.get('/:id/comments', commentController.getComments);
 router.post('/:id/comments', commentController.createComment);
 router.post('/:id/comments/:commentId/like', commentController.toggleLike);
+router.patch('/:id/comments/:commentId', commentController.editComment);
+router.post('/:id/comments/:commentId/pin', commentController.togglePin);
+router.put('/:id/comments/:commentId/reminder', commentController.setReminder);
+router.delete('/:id/comments/:commentId/reminder', commentController.cancelReminder);
 router.delete('/:id/comments/:commentId', commentController.deleteComment);
 
 // 3. Task Attachments
