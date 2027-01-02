@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Pencil, Star } from 'lucide-react';
 import { useToast } from '../../hooks/useToast';
 import { formulaValue } from '../../utils/formula';
+import { isPhoneColumn } from '../../utils/boardColumns';
 import { formatWhatsAppNumber } from '../../utils/phone';
 import DateCell from './DateCell';
 import PeopleCell from './PeopleCell';
@@ -99,7 +100,7 @@ const BoardCustomCell = ({ task, column, columns, contacts, disabled, onSave }) 
     return <DateCell label={label} value={value} disabled={disabled} onSave={onSave} />;
   }
   // With its country code, as WhatsApp needs it
-  if (column.type === 'Text' && /phone|mobile|whatsapp|number/i.test(column.label) && /^\+?[1-9]\d{10,14}$/.test(value)) {
+  if (isPhoneColumn(column) && /^\+?[1-9]\d{10,14}$/.test(value)) {
     return <PhoneCell label={label} value={value} disabled={disabled} onSave={onSave} />;
   }
   if (column.type === 'Link') {

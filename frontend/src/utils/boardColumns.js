@@ -9,6 +9,9 @@ export const STANDARD_COLUMNS = [
   { key: 'key', label: 'Task ID', width: 110 }
 ];
 const CUSTOM_WIDTHS = { Date: 140, Checkbox: 100, People: 150, Link: 180, Rating: 140, Text: 160 };
+const PHONE_WIDTH = 190;
+
+export const isPhoneColumn = ({ type, label }) => type === 'Text' && /phone|mobile|whatsapp|number/i.test(label);
 
 /** Shared columns show until someone hides them; the standard ones follow their switch. */
 export const isColumnShown = (key, visibleCols) => (key.startsWith('custom_') ? visibleCols[key] !== false : Boolean(visibleCols[key]));
@@ -17,7 +20,7 @@ export const isColumnShown = (key, visibleCols) => (key.startsWith('custom_') ? 
 export const arrangeColumns = (customColumns, layout) => {
   const known = [
     ...STANDARD_COLUMNS.map((column) => ({ ...column })),
-    ...customColumns.map((column) => ({ key: column.key, label: column.label, width: CUSTOM_WIDTHS[column.type] || 130, custom: column }))
+    ...customColumns.map((column) => ({ key: column.key, label: column.label, width: isPhoneColumn(column) ? PHONE_WIDTH : CUSTOM_WIDTHS[column.type] || 130, custom: column }))
   ];
   const place = new Map(layout.map(({ key }, index) => [key, index]));
   return known
