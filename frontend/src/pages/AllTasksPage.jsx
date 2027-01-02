@@ -66,6 +66,8 @@ const DEFAULT_COLUMNS = {
   actions: true
 };
 
+const PAGE_SIZE = 100; // the most the server gives at once
+
 const readColumns = () => {
   try {
     return JSON.parse(localStorage.getItem('pixx_task_visible_cols')) || DEFAULT_COLUMNS;
@@ -128,6 +130,7 @@ export const AllTasksPage = () => {
 
   // Modals state
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+  const [newItemRequest, setNewItemRequest] = useState(0);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [selectedTask, setSelectedTask] = useState(null);
   const [submitting, setSubmitting] = useState(false);
@@ -266,19 +269,23 @@ export const AllTasksPage = () => {
     }
   };
 
-  const handleBoardQuickCreate = async (title, placement) => {
+  const handleBoardQuickCreate = async (title, placement, afterId) => {
     try {
-      await taskService.createTask({
+      const created = await taskService.createTask({
         title,
         project: projectFilter || undefined,
         assignee: null,
         idempotencyKey: globalThis.crypto.randomUUID(),
         ...placement
       });
+      if (afterId && sortBy === 'position') {
+        // The item exists now; only its place on the board would be different
+        await boardService.moveTask(created.data.task._id, { changes: {}, anchorId: afterId, side: 'after' }).catch(() => {});
+      }
       await fetchTasks({ quiet: true });
       return true;
     } catch (err) {
-      toast.error(err.message || 'Could not add the task.');
+      toast.error(err.message || 'Could not add the item.');
       return false;
     }
   };
@@ -428,9 +435,9 @@ export const AllTasksPage = () => {
     if (!quiet) setLoading(true);
     setError(null);
     try {
-      const res = await taskService.getTasks({
-        page,
-        limit: viewMode === 'kanban' || viewMode === 'timeline' ? 100 : limit,
+      const isWholeBoard = Boolean(projectFilter);
+      const query = {
+        limit: isWholeBoard || viewMode === 'kanban' || viewMode === 'timeline' ? PAGE_SIZE : limit,
         search: search.trim() || undefined,
         // A search also finds matching subitems
         topLevel: search.trim() ? undefined : true,
@@ -443,10 +450,16 @@ export const AllTasksPage = () => {
         dueFilter: dueFilter || undefined,
         sortBy,
         sortOrder
-      });
+      };
+      const res = await taskService.getTasks({ ...query, page: isWholeBoard ? 1 : page });
+      // A board is shown whole, so every group has all of its items
+      const more = isWholeBoard ? Math.max(0, (res.data.pagination?.pages || 1) - 1) : 0;
+      const others = await Promise.all(Array.from({ length: more }, (_, index) => taskService.getTasks({ ...query, page: index + 2 })));
 
       if (request !== fetchRef.current) return;
-      setTasks(res.data.tasks || []);
+      const found = [res, ...others].flatMap((part) => part.data.tasks || []);
+      // An item that moved between two pages meanwhile must not show twice
+      setTasks([...new Map(found.map((task) => [task._id, task])).values()]);
       if (res.data.pagination) {
         setTotalTasks(res.data.pagination.total);
         setTotalPages(res.data.pagination.pages);
@@ -561,6 +574,15 @@ export const AllTasksPage = () => {
     if (linkedTaskId) setSearchParams(boardAddress(viewId), { replace: true });
   };
 
+  /** The next or previous item, in the order the board shows them. */
+  const stepDetails = (step) => {
+    const shown = [...document.querySelectorAll('tr[data-task]')].map((row) => row.dataset.task);
+    const next = shown[shown.indexOf(shownTaskId) + step];
+    if (!shown.includes(shownTaskId) || !next) return;
+    if (linkedTaskId) setSearchParams(boardAddress(viewId), { replace: true });
+    handleOpenDetails({ _id: next });
+  };
+
   // Clear all filters
   const handleClearFilters = () => {
     setSearch('');
@@ -667,6 +689,10 @@ export const AllTasksPage = () => {
   };
 
   const handleOpenCreate = () => {
+    if (viewMode === 'table') {
+      setNewItemRequest((current) => current + 1);
+      return;
+    }
     resetForm();
     setIsCreateModalOpen(true);
   };
@@ -693,7 +719,7 @@ export const AllTasksPage = () => {
     setFormError('');
 
     if (!formTitle.trim()) {
-      setFormError('Task title is required.');
+      setFormError('Give the item a name.');
       return;
     }
 
@@ -712,7 +738,7 @@ export const AllTasksPage = () => {
         dueDate: formDueDate || null
       });
 
-      toast.success('Task created successfully.');
+      toast.success('Item added.');
       setIsCreateModalOpen(false);
       resetForm();
       fetchTasks();
@@ -980,6 +1006,8 @@ export const AllTasksPage = () => {
             onUpdateTask={handleBoardTaskUpdate}
             canAdd={canEditBoard(board)}
             onQuickCreate={handleBoardQuickCreate}
+            newItemRequest={newItemRequest}
+            isOnePage={!projectFilter && totalPages > 1}
             onDeleteTask={handleDeleteTask}
             columns={columns.filter((column) => !column.project || column.project === projectFilter)}
             onCreateColumn={handleCreateColumn}
@@ -1009,7 +1037,7 @@ export const AllTasksPage = () => {
               setSortOrder(order);
             }}
           />
-          <div className="pagination-bar">
+          {!projectFilter && <div className="pagination-bar">
             <div className="pagination-info">
               Showing <span>{totalTasks === 0 ? 0 : (page - 1) * limit + 1}</span>–<span>{Math.min(page * limit, totalTasks)}</span> of{' '}
               <span>{totalTasks}</span> tasks
@@ -1034,7 +1062,7 @@ export const AllTasksPage = () => {
                 </Button>
               </div>
             </div>
-          </div>
+          </div>}
         </div>
       ) : (
         /* VIEW: TABLE (With optional grouping and server-side pagination) */
@@ -1233,6 +1261,7 @@ export const AllTasksPage = () => {
         taskId={shownTaskId}
         initialTab={linkedTaskId ? linkedTab : detailsInitialTab}
         onClose={closeDetails}
+        onStep={viewMode === 'table' ? stepDetails : undefined}
         onTaskUpdated={() => fetchTasks({ quiet: true })}
         onTaskDeleted={(deletedId) => {
           setTasks((prev) => prev.filter((t) => t._id !== deletedId));
@@ -1249,11 +1278,11 @@ export const AllTasksPage = () => {
         <form onSubmit={handleCreateSubmit} className="form-stack">
           {formError && <div className="form-error-banner">{formError}</div>}
 
-          <FormField label="Task Title" required>
+          <FormField label="Item name" required>
             <input
               type="text"
+              autoFocus
               className="input-field"
-              placeholder="e.g. Implement user onboarding flow"
               value={formTitle}
               onChange={(e) => setFormTitle(e.target.value)}
               required
@@ -1261,96 +1290,21 @@ export const AllTasksPage = () => {
           </FormField>
 
 
-
-          <FormField label="Assign To" required as="div">
-            <input
-              type="search"
-              className="input-field"
-              placeholder="Search contacts by name or number"
-              value={contactSearch}
-              onChange={(e) => setContactSearch(e.target.value)}
-              aria-label="Search contacts"
-            />
-            <select
-              className="input-field"
-              value={contactId}
-              onChange={(e) => setContactId(e.target.value)}
-              required
-            >
-              <option value="">Select a contact</option>
-              {contacts.filter((contact) =>
-                contact.isActive &&
-                `${contact.fullName} ${contact.whatsappNumber}`.toLowerCase().includes(contactSearch.toLowerCase())
-              ).map((contact) => (
-                <option key={contact._id} value={contact._id}>
-                  {contact.fullName} · {formatWhatsAppNumber(contact.whatsappNumber)}
-                </option>
-              ))}
+          <FormField label="Person">
+            <select className="input-field" value={contactId} onChange={(e) => setContactId(e.target.value)}>
+              <option value="">Nobody yet</option>
+              {contacts.filter((contact) => contact.isActive).map((contact) => <option key={contact._id} value={contact._id}>{contact.fullName}</option>)}
             </select>
-            <p className="text-xs text-gray-500">The assigned contact will receive a WhatsApp message after the task is saved.</p>
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              onClick={() => setIsQuickContactOpen(true)}
-              className="mt-2"
-            >
-              + Add New Contact
-            </Button>
-          </FormField>
-
-          <FormField label="Description">
-            <textarea
-              className="input-field textarea"
-              rows={3}
-              placeholder="Provide detailed instructions or deliverable acceptance criteria..."
-              value={formDesc}
-              onChange={(e) => setFormDesc(e.target.value)}
-            />
           </FormField>
 
           <div className="form-grid-2">
             <FormField label="Status">
-              <select
-                className="input-field"
-                value={formStatus}
-                onChange={(e) => setFormStatus(e.target.value)}
-              >
+              <select className="input-field" value={formStatus} onChange={(e) => setFormStatus(e.target.value)}>
                 <StatusOptions current={formStatus} />
               </select>
             </FormField>
-
-            <FormField label="Priority">
-              <select
-                className="input-field"
-                value={formPriority}
-                onChange={(e) => setFormPriority(e.target.value)}
-              >
-                <option value="Low">Low</option>
-                <option value="Medium">Medium</option>
-                <option value="High">High</option>
-                <option value="Urgent">Urgent</option>
-              </select>
-            </FormField>
-          </div>
-
-          <div className="form-grid-2">
-            <FormField label="Start Date">
-              <input
-                type="date"
-                className="input-field"
-                value={formStartDate}
-                onChange={(e) => setFormStartDate(e.target.value)}
-              />
-            </FormField>
-
-            <FormField label="Due Date">
-              <input
-                type="date"
-                className="input-field"
-                value={formDueDate}
-                onChange={(e) => setFormDueDate(e.target.value)}
-              />
+            <FormField label="Date">
+              <input type="date" className="input-field" value={formDueDate} onChange={(e) => setFormDueDate(e.target.value)} />
             </FormField>
           </div>
 
@@ -1363,7 +1317,7 @@ export const AllTasksPage = () => {
               Cancel
             </Button>
             <Button type="submit" variant="primary" isLoading={submitting}>
-              Create Task
+              Add item
             </Button>
           </div>
         </form>

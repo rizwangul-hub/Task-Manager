@@ -1,11 +1,10 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import Button from '../ui/Button';
 import LoadingState from '../ui/LoadingState';
 import EmptyState from '../ui/EmptyState';
 import ErrorState from '../ui/ErrorState';
 import StatusBadge from '../ui/StatusBadge';
-import StatusOptions from '../ui/StatusOptions';
 import ItemColumns from './ItemColumns';
 import RepeatSettings from './RepeatSettings';
 import StoredFiles from './StoredFiles';
@@ -24,11 +23,9 @@ import {
   formatDateTime,
   formatRelativeTime,
   formatMinutesToHours,
-  formatBytes,
-  isTaskOverdue
+  formatBytes
 } from '../../utils/date';
 import {
-  Info,
   History,
   MessageSquare,
   Paperclip,
@@ -38,23 +35,27 @@ import {
   UploadCloud,
   FileText,
   ExternalLink,
-  FolderKanban,
   AlertCircle,
   X,
   ThumbsUp,
   CornerDownRight,
-  AtSign
+  AtSign,
+  Bell,
+  ChevronDown,
+  ChevronUp,
+  MoreHorizontal
 } from 'lucide-react';
 
-export const TaskDetailsModal = ({
+const ItemPanel = ({
   isOpen,
   onClose,
   taskId,
   onTaskUpdated,
   onTaskDeleted,
+  onStep,
   initialTab = 'comments'
 }) => {
-  const { user, canEditTask, canManageBoard } = useAuth();
+  const { user, canEditTask, canEditBoardTask, canManageBoard } = useAuth();
   const canManage = canManageBoard();
   useStatuses();
   const { toast } = useToast();
@@ -67,6 +68,29 @@ export const TaskDetailsModal = ({
   const [retryingNotificationId, setRetryingNotificationId] = useState(null);
   const [loadingTask, setLoadingTask] = useState(false);
   const [deletingTask, setDeletingTask] = useState(false);
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const [draftName, setDraftName] = useState(null);
+  const menuRef = useRef(null);
+
+  useEffect(() => {
+    if (!isMenuOpen) return undefined;
+    const close = (event) => { if (!menuRef.current?.contains(event.target)) setIsMenuOpen(false); };
+    window.addEventListener('mousedown', close);
+    return () => window.removeEventListener('mousedown', close);
+  }, [isMenuOpen]);
+
+  const saveName = async () => {
+    const title = draftName?.trim();
+    setDraftName(null);
+    if (!title || title === task.title) return;
+    try {
+      await taskService.updateTask(taskId, { title });
+      setTask((current) => (current ? { ...current, title } : current));
+      onTaskUpdated?.();
+    } catch (err) {
+      toast.error(err.message || 'Could not change the name.');
+    }
+  };
 
   const handleDeleteCurrentTask = async () => {
     if (!canManage) {
@@ -108,7 +132,6 @@ export const TaskDetailsModal = ({
   const [newComment, setNewComment] = useState('');
   const [submittingComment, setSubmittingComment] = useState(false);
   const [replyDrafts, setReplyDrafts] = useState({});
-  const [openReplyFor, setOpenReplyFor] = useState(null);
   const [submittingReplyId, setSubmittingReplyId] = useState(null);
   const [teamMembers, setTeamMembers] = useState([]);
   const [previewImage, setPreviewImage] = useState(null);
@@ -246,7 +269,6 @@ export const TaskDetailsModal = ({
       loadTask();
       loadComments();
       setActiveTab(initialTab);
-      setOpenReplyFor(null);
       setReplyDrafts({});
     }
   }, [isOpen, taskId, loadTask, loadComments, initialTab]);
@@ -356,7 +378,6 @@ export const TaskDetailsModal = ({
       const res = await taskService.createComment(taskId, content, parentId);
       setComments((prev) => [...prev, res.data.comment]);
       setReplyDrafts((prev) => ({ ...prev, [parentId]: '' }));
-      setOpenReplyFor(null);
       if (onTaskUpdated) onTaskUpdated();
       if (activeTab === 'activity') loadActivity();
     } catch (err) {
@@ -565,7 +586,6 @@ export const TaskDetailsModal = ({
 
   if (!isOpen) return null;
 
-  const overdue = task && isTaskOverdue(task.dueDate, task.status);
   const importedFiles = comments.flatMap((comment) => comment.importFiles || []);
   const topLevelUpdates = comments.filter((c) => !c.parentComment).reverse();
   const repliesByParent = comments.reduce((acc, c) => {
@@ -583,7 +603,6 @@ export const TaskDetailsModal = ({
       <aside
         className="item-drawer task-details-modal"
         role="dialog"
-        aria-modal="true"
         aria-label={task ? `${task.title} details` : 'Task Details'}
         onClick={(e) => e.stopPropagation()}
       >
@@ -600,8 +619,21 @@ export const TaskDetailsModal = ({
             </button>
             {task ? (
               <div className="task-modal-header-title">
-                <h2 className="task-modal-name">{task.title}</h2>
-                <span className="task-id-badge">{task.taskKey}</span>
+                {draftName !== null ? (
+                  <input
+                    className="item-name-input" autoFocus aria-label="Item name" maxLength={200} value={draftName}
+                    onChange={(event) => setDraftName(event.target.value)}
+                    onBlur={saveName}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') event.currentTarget.blur();
+                      if (event.key === 'Escape') { event.stopPropagation(); setDraftName(null); }
+                    }}
+                  />
+                ) : (
+                  <h2 className="task-modal-name">
+                    {canEditBoardTask(task) ? <button type="button" title="Change the name" onClick={() => setDraftName(task.title)}>{task.title}</button> : task.title}
+                  </h2>
+                )}
               </div>
             ) : (
               <h2 className="task-modal-name">Item Details</h2>
@@ -609,6 +641,12 @@ export const TaskDetailsModal = ({
           </div>
           {task && (
             <div className="item-drawer-header-actions">
+              {onStep && (
+                <span className="item-drawer-steps">
+                  <button type="button" aria-label="Previous item" title="Previous item" onClick={() => onStep(-1)}><ChevronUp size={17} /></button>
+                  <button type="button" aria-label="Next item" title="Next item" onClick={() => onStep(1)}><ChevronDown size={17} /></button>
+                </span>
+              )}
               {(task.assignedContact?.fullName || task.assignees?.[0]?.name) && (
                 <span
                   className="item-drawer-avatar"
@@ -617,18 +655,16 @@ export const TaskDetailsModal = ({
                   {initialsOf(task.assignedContact?.fullName || task.assignees?.[0]?.name)}
                 </span>
               )}
-              {canManage && (
-                <button
-                  type="button"
-                  className="task-modal-delete-btn"
-                  title="Delete this item"
-                  onClick={handleDeleteCurrentTask}
-                  disabled={deletingTask}
-                >
-                  <Trash2 size={14} />
-                  <span>{deletingTask ? 'Deleting...' : 'Delete'}</span>
-                </button>
-              )}
+              <span className="item-drawer-menu" ref={menuRef}>
+                <button type="button" className="board-icon-button" aria-label="More for this item" aria-expanded={isMenuOpen} onClick={() => setIsMenuOpen(!isMenuOpen)}><MoreHorizontal size={19} /></button>
+                {isMenuOpen && (
+                  <div className="group-menu-panel">
+                    <button type="button" onClick={() => { setIsMenuOpen(false); setActiveTab('settings'); }}><Bell size={15} /> Reminder and repeat</button>
+                    <button type="button" onClick={() => { setIsMenuOpen(false); setActiveTab('time'); }}><Clock size={15} /> Time tracking</button>
+                    {canManage && <button type="button" disabled={deletingTask} onClick={() => { setIsMenuOpen(false); handleDeleteCurrentTask(); }}><Trash2 size={15} /> Delete item</button>}
+                  </div>
+                )}
+              </span>
             </div>
           )}
         </header>
@@ -646,43 +682,6 @@ export const TaskDetailsModal = ({
 
       {!loadingTask && !taskError && task && (
         <div className="task-details-body">
-          {/* Quick Info Bar */}
-          <div className="task-modal-quickbar">
-            <div className="quickbar-item">
-              <FolderKanban size={15} className="quickbar-icon" />
-              <span>{task.project?.name || 'Project'}</span>
-            </div>
-
-            <div className="quickbar-item">
-              <span className={`priority-badge priority-${task.priority.toLowerCase()}`}>
-                {task.priority} Priority
-              </span>
-            </div>
-
-            {task.source === 'WhatsApp' && (
-              <div className="quickbar-item" style={{ background: '#dcfce7', color: '#15803d', padding: '0.2rem 0.5rem', borderRadius: '4px', fontWeight: 600, fontSize: '0.75rem', display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
-                <MessageSquare size={13} />
-                <span>Created from WhatsApp</span>
-              </div>
-            )}
-
-            <div className="quickbar-item">
-              <Clock size={15} className="quickbar-icon" />
-              <span>{formatMinutesToHours(task.totalTimeSpentMinutes)} logged</span>
-            </div>
-
-            <div className="quickbar-status-select-wrap">
-              <select
-                className={`inline-status-select board-label-select status-color-${statusOf(task.status).color}`}
-                value={task.status}
-                onChange={(e) => handleStatusChange(e.target.value)}
-                disabled={!canEditTask(task)}
-              >
-                <StatusOptions current={task.status} />
-              </select>
-            </div>
-          </div>
-
           {/* Navigation Tabs */}
           <div className="task-modal-tabs item-drawer-tabs">
             <button
@@ -690,7 +689,6 @@ export const TaskDetailsModal = ({
               className={`modal-tab-btn ${activeTab === 'comments' ? 'active' : ''}`}
               onClick={() => setActiveTab('comments')}
             >
-              <MessageSquare size={15} />
               <span>Updates {comments.length > 0 ? `/ ${comments.length}` : ''}</span>
             </button>
 
@@ -699,7 +697,6 @@ export const TaskDetailsModal = ({
               className={`modal-tab-btn ${activeTab === 'attachments' ? 'active' : ''}`}
               onClick={() => setActiveTab('attachments')}
             >
-              <Paperclip size={15} />
               <span>Files {(task.attachments?.length || 0) + importedFiles.length > 0 ? `(${(task.attachments?.length || 0) + importedFiles.length})` : ''}</span>
             </button>
 
@@ -708,7 +705,6 @@ export const TaskDetailsModal = ({
               className={`modal-tab-btn ${activeTab === 'activity' ? 'active' : ''}`}
               onClick={() => setActiveTab('activity')}
             >
-              <History size={15} />
               <span>Activity Log</span>
             </button>
 
@@ -717,18 +713,9 @@ export const TaskDetailsModal = ({
               className={`modal-tab-btn is-columns ${activeTab === 'overview' ? 'active' : ''}`}
               onClick={() => setActiveTab('overview')}
             >
-              <Info size={15} />
               <span>Columns</span>
             </button>
 
-            <button
-              type="button"
-              className={`modal-tab-btn ${activeTab === 'time' ? 'active' : ''}`}
-              onClick={() => setActiveTab('time')}
-            >
-              <Clock size={15} />
-              <span>Time ({formatMinutesToHours(task.totalTimeSpentMinutes)})</span>
-            </button>
           </div>
 
           {/* Tab 1: Overview */}
@@ -742,16 +729,12 @@ export const TaskDetailsModal = ({
                   onTaskUpdated?.();
                 }}
               />
-              <div className="overview-section">
-                <h4 className="section-label">Description & Acceptance Criteria</h4>
-                <div className="task-desc-box">
-                  {task.description ? (
-                    <p className="task-full-desc">{task.description}</p>
-                  ) : (
-                    <p className="text-muted italic">No detailed description provided for this deliverable.</p>
-                  )}
+              {task.description && (
+                <div className="overview-section">
+                  <h4 className="section-label">Description</h4>
+                  <div className="task-desc-box"><p className="task-full-desc">{task.description}</p></div>
                 </div>
-              </div>
+              )}
 
               {task.source === 'WhatsApp' && (
                 <div className="overview-section">
@@ -812,10 +795,23 @@ export const TaskDetailsModal = ({
                 </div>
               )}
 
+            </div>
+          )}
+
+          {/* From the menu: reminder, repeating and what was sent about this item */}
+          {activeTab === 'settings' && (
+            <div className="tab-pane overview-pane">
+              <div className="overview-section">
+                <h4 className="section-label"><label htmlFor="task-reminder">Reminder</label></h4>
+                <select id="task-reminder" className="filter-select" value={task.reminderDays ?? 1} disabled={!canManage} onChange={(event) => handleReminderChange(Number(event.target.value))}>
+                  {REMINDER_OPTIONS.map(([days, name]) => <option key={days} value={days}>{name}</option>)}
+                </select>
+              </div>
+
               {canManage && !task.parentTask && <RepeatSettings key={task._id} task={task} />}
 
               <div className="overview-section">
-                <h4 className="section-label">Assignment, WhatsApp & Email History</h4>
+                <h4 className="section-label">Messages sent about this item</h4>
                 <div className="task-desc-box">
                   <p>
                     <strong>Assigned contact:</strong>{' '}
@@ -911,57 +907,7 @@ export const TaskDetailsModal = ({
                 </div>
               </div>
 
-              <div className="overview-grid">
-                <div className="meta-card">
-                  <span className="meta-card-label">Owner</span>
-                  <div className="meta-card-content">
-                    <span className="owner-name">{user?.name || 'Workspace Owner'}</span>
-                  </div>
-                </div>
-
-                <div className="meta-card">
-                  <span className="meta-card-label">Timeline & Deadlines</span>
-                  <div className="meta-card-content">
-                    <div className="date-row">
-                      <span className="date-label">Start Date:</span>
-                      <span>{formatDate(task.startDate)}</span>
-                    </div>
-                    {overdue && (
-                      <div className="date-row">
-                        <span className="text-danger font-semibold">This task is overdue</span>
-                      </div>
-                    )}
-                    <div className="date-row">
-                      <label className="date-label" htmlFor="task-reminder">Reminder:</label>
-                      <select id="task-reminder" className="filter-select" value={task.reminderDays ?? 1} disabled={!canManage} onChange={(event) => handleReminderChange(Number(event.target.value))}>
-                        {REMINDER_OPTIONS.map(([days, name]) => <option key={days} value={days}>{name}</option>)}
-                      </select>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="meta-card">
-                  <span className="meta-card-label">Creator & Timestamp</span>
-                  <div className="meta-card-content">
-                    <p>Created by: <strong>{task.creator?.name || 'Manager'}</strong></p>
-                    <p className="text-muted text-xs">Logged: {formatDateTime(task.createdAt)}</p>
-                  </div>
-                </div>
-
-                <div className="meta-card">
-                  <span className="meta-card-label">Total Work Logged</span>
-                  <div className="meta-card-content">
-                    <p className="time-highlight">{formatMinutesToHours(task.totalTimeSpentMinutes)}</p>
-                    <button
-                      type="button"
-                      className="text-btn"
-                      onClick={() => setActiveTab('time')}
-                    >
-                      + Log time on this task
-                    </button>
-                  </div>
-                </div>
-              </div>
+              <p className="widget-note">{task.taskKey}, added by {task.creator?.name || 'a manager'} on {formatDateTime(task.createdAt)}</p>
             </div>
           )}
 
@@ -1039,14 +985,15 @@ export const TaskDetailsModal = ({
                         aria-label="Mention someone"
                         onClick={() => setNewComment((v) => `${v}${v && !v.endsWith(' ') ? ' ' : ''}@`)}
                       >
-                        <AtSign size={14} />
+                        <AtSign size={17} />
                       </button>
                       <label className="comment-upload-button" title="Attach a file or image">
-                        <UploadCloud size={14} />
-                        <span>{uploadingFile ? 'Uploading…' : 'Attach'}</span>
+                        <Paperclip size={17} />
+                        {uploadingFile && <span>Uploading…</span>}
                         <input
                           type="file"
                           className="hidden-file-input"
+                          aria-label="Attach a file or image"
                           onChange={handleFileUpload}
                           disabled={uploadingFile}
                         />
@@ -1074,7 +1021,7 @@ export const TaskDetailsModal = ({
                     <EmptyState
                       icon={MessageSquare}
                       title="No updates yet"
-                      description="Share progress, mention teammates with @, or post compliance notes here."
+                      description="Write the first one above. Mention people with @ to let them know."
                     />
                   ) : (
                     topLevelUpdates.map((comment) => {
@@ -1083,7 +1030,6 @@ export const TaskDetailsModal = ({
                       const isLiked = user?._id && likes.some((like) => (like._id || like) === user._id);
                       const replies = repliesByParent[comment._id] || [];
                       const replyText = replyDrafts[comment._id] || '';
-                      const isReplyOpen = openReplyFor === comment._id;
 
                       return (
                         <div key={comment._id} className="comment-card item-update-card">
@@ -1091,9 +1037,6 @@ export const TaskDetailsModal = ({
                             <div className="comment-author-info">
                               <span className="item-update-avatar">{initialsOf(comment.author?.name || 'U')}</span>
                               <span className="comment-author-name">{comment.author?.name || 'User'}</span>
-                              {comment.author?.role && (
-                                <span className="item-role-chip">{comment.author.role}</span>
-                              )}
                               <span className="comment-date">{formatRelativeTime(comment.createdAt)}</span>
                             </div>
                             {canDelete && (
@@ -1128,7 +1071,7 @@ export const TaskDetailsModal = ({
                               <button
                                 type="button"
                                 className="item-update-action-btn"
-                                onClick={() => setOpenReplyFor((cur) => (cur === comment._id ? null : comment._id))}
+                                onClick={(event) => event.currentTarget.closest('.item-update-card').querySelector('.item-inline-reply-form input')?.focus()}
                               >
                                 <CornerDownRight size={14} />
                                 <span>Reply{replies.length > 0 ? ` (${replies.length})` : ''}</span>
@@ -1166,7 +1109,7 @@ export const TaskDetailsModal = ({
                             </div>
                           )}
 
-                          {canEditTask(task) && isReplyOpen && (
+                          {canEditTask(task) && (
                             <form
                               className="item-inline-reply-form"
                               onSubmit={(e) => handleAddReply(e, comment._id)}
@@ -1174,7 +1117,6 @@ export const TaskDetailsModal = ({
                               <span className="item-reply-avatar is-self">{initialsOf(user?.name || 'U')}</span>
                               <input
                                 type="text"
-                                autoFocus
                                 aria-label={`Reply to ${comment.author?.name || 'this update'}`}
                                 placeholder="Write a reply and mention others with @"
                                 value={replyText}
@@ -1441,5 +1383,8 @@ export const TaskDetailsModal = ({
     document.body
   );
 };
+
+/** A fresh panel for every item, so a half-written update or a slow answer never lands on another one. */
+export const TaskDetailsModal = (props) => <ItemPanel key={props.taskId || 'none'} {...props} />;
 
 export default TaskDetailsModal;

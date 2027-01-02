@@ -17,8 +17,7 @@ import {
   Plus,
   Search,
   ContactRound,
-  Trash2,
-  X
+  Trash2
 } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
 import BoardBulkBar from './BoardBulkBar';
@@ -28,6 +27,7 @@ import BoardGroupSummary from './BoardGroupSummary';
 import FilesCell from './FilesCell';
 import { useBoardDrag } from '../../hooks/useBoardDrag';
 import { arrangeColumns, isColumnShown, moveBeside } from '../../utils/boardColumns';
+import QuickCreateRow from './QuickCreateRow';
 import SubitemRows from './SubitemRows';
 import GroupMenu from './GroupMenu';
 import { TaskTimer } from '../timer/TimerControls';
@@ -52,6 +52,8 @@ const TaskBoard = ({
   onUpdateTask,
   canAdd,
   onQuickCreate,
+  newItemRequest = 0,
+  isOnePage = false,
   onDeleteTask,
   selectedProjectId,
   contactFilter,
@@ -112,8 +114,7 @@ const TaskBoard = ({
   const [contactSearch, setContactSearch] = useState('');
   const [editingTaskId, setEditingTaskId] = useState(null);
   const [editingTitle, setEditingTitle] = useState('');
-  const [quickCreateGroup, setQuickCreateGroup] = useState(null);
-  const [quickCreateTitle, setQuickCreateTitle] = useState('');
+  const [quickCreate, setQuickCreate] = useState(null); // { group, place: 'top' | 'bottom' }
   const [emptyCreateTitle, setEmptyCreateTitle] = useState('');
   const [selectedTaskIds, setSelectedTaskIds] = useState([]);
   const [columnsOpen, setColumnsOpen] = useState(false);
@@ -166,21 +167,25 @@ const TaskBoard = ({
     await onUpdateTask(task, { title });
   };
 
-  const startQuickCreate = (groupTitle) => {
-    setQuickCreateGroup(groupTitle);
-    setQuickCreateTitle('');
+  const startQuickCreate = (group, place = 'bottom') => {
+    setCollapsedGroups((state) => ({ ...state, [group]: false }));
+    setQuickCreate({ group, place });
   };
 
-  const submitQuickCreate = async (event, groupTitle) => {
-    event.preventDefault();
-    const title = quickCreateTitle.trim();
-    if (!title) return;
-    const placement = {};
-    if (groupBy === 'groupTitle') placement.groupTitle = groupTitle;
-    if (groupBy === 'status') placement.status = groupTitle;
-    if (groupBy === 'priority') placement.priority = groupTitle;
-    if (await onQuickCreate(title, placement)) setQuickCreateTitle('');
+  const submitQuickCreate = (title, { group, place }, groupTasks) => {
+    const field = { status: 'status', priority: 'priority', groupTitle: 'groupTitle' }[groupBy];
+    // New items start at the top of the board; "Add item" under a group means the end of that group
+    return onQuickCreate(title, field ? { [field]: group } : {}, place === 'bottom' ? groupTasks.at(-1)?._id : null);
   };
+
+  // The "New item" button adds to the first group, like the row under each group does
+  const handledRequest = useRef(newItemRequest);
+  useEffect(() => {
+    if (handledRequest.current === newItemRequest) return;
+    handledRequest.current = newItemRequest;
+    if (groups.length) startQuickCreate(groups[0][0], 'top');
+    else boardRef.current?.querySelector('.board-empty-create input')?.focus();
+  }, [newItemRequest, groups]);
 
   const addGroup = async () => {
     const name = window.prompt('Name of the new group')?.trim().slice(0, 80);
@@ -561,7 +566,7 @@ const TaskBoard = ({
                       ? <button type="button" className="board-group-name" title="Rename group" onClick={() => renameGroup(groupTitle)}>{groupTitle}</button>
                       : groupBy === 'status' ? statusOf(groupTitle).label : groupTitle}
                   </h3>
-                  <span className="board-group-count">{groupTasks.length} {groupTasks.length === 1 ? 'Item' : 'Items'}</span>
+                  <span className="board-group-count">{groupTasks.length} {groupTasks.length === 1 ? 'Item' : 'Items'}{isOnePage && ' on this page'}</span>
                   {canManage && groupBy === 'groupTitle' && (
                     <GroupMenu
                       title={groupTitle}
@@ -577,7 +582,7 @@ const TaskBoard = ({
                   )}
                   {canManage && (
                     <button type="button" className="group-add-button" onClick={() => startQuickCreate(groupTitle)}>
-                      <Plus size={15} /> Add task
+                      <Plus size={15} /> Add item
                     </button>
                   )}
                 </header>
@@ -625,6 +630,9 @@ const TaskBoard = ({
                         </tr>
                       </thead>
                       <tbody>
+                        {quickCreate?.group === groupTitle && quickCreate.place === 'top' && (
+                          <QuickCreateRow columnCount={columnCount} onCreate={(title) => submitQuickCreate(title, quickCreate, groupTasks)} onClose={() => setQuickCreate(null)} />
+                        )}
                         {groupTasks.map((task) => {
                           const dropSide = drag?.kind === 'task' && drag.target?.anchorId === task._id && drag.id !== task._id ? drag.target.side : null;
                           return (
@@ -746,21 +754,12 @@ const TaskBoard = ({
                             </React.Fragment>
                           );
                         })}
-                        {quickCreateGroup === groupTitle && (
-                          <tr className="board-quick-create-row">
-                            <td />
-                            <td colSpan={columnCount - 1}>
-                              <form onSubmit={(event) => submitQuickCreate(event, groupTitle)}>
-                                <input autoFocus placeholder="Type a task name and press Enter" value={quickCreateTitle} onChange={(event) => setQuickCreateTitle(event.target.value)} />
-                                <button type="submit" disabled={!quickCreateTitle.trim()}><Check size={15} /></button>
-                                <button type="button" onClick={() => setQuickCreateGroup(null)}><X size={15} /></button>
-                              </form>
-                            </td>
-                          </tr>
+                        {quickCreate?.group === groupTitle && quickCreate.place === 'bottom' && (
+                          <QuickCreateRow columnCount={columnCount} onCreate={(title) => submitQuickCreate(title, quickCreate, groupTasks)} onClose={() => setQuickCreate(null)} />
                         )}
                       </tbody>
                     </table>
-                    {canAdd && quickCreateGroup !== groupTitle && (
+                    {canAdd && !(quickCreate?.group === groupTitle && quickCreate.place === 'bottom') && (
                       <button type="button" className="board-add-task-row" onClick={() => startQuickCreate(groupTitle)}>
                         <Plus size={15} /> Add item
                       </button>
@@ -781,16 +780,16 @@ const TaskBoard = ({
               }}
             >
               <FolderKanban size={24} />
-              <strong>No tasks on this board yet</strong>
-              <span>Start with a task. You can assign people and set a due date from the board.</span>
+              <strong>No items on this board yet</strong>
+              <span>Type a name to add the first one. People and dates are set on the board.</span>
               <div>
                 <input
-                  aria-label="New task title"
-                  placeholder="Task name"
+                  aria-label="Name of the new item"
+                  placeholder="Item name"
                   value={emptyCreateTitle}
                   onChange={(event) => setEmptyCreateTitle(event.target.value)}
                 />
-                <button type="submit" disabled={!emptyCreateTitle.trim()}><Plus size={15} /> Add task</button>
+                <button type="submit" disabled={!emptyCreateTitle.trim()}><Plus size={15} /> Add item</button>
               </div>
             </form>
           )}

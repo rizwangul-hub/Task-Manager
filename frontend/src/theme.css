@@ -829,3 +829,21 @@ button.bar-name:hover { color: var(--primary); }
   .item-row-name { flex-basis: 100%; }
   .item-row-date { width: auto; }
 }
+
+/* Item panel: beside the board, which stays in use */
+.item-drawer-backdrop { background: none; pointer-events: none; }
+.item-drawer { pointer-events: auto; }
+.item-drawer .attachment-image-lightbox { pointer-events: auto; }
+.item-drawer .task-modal-header-title { flex: 1; }
+.item-drawer-title-row { flex: 1; }
+.task-modal-name button { padding: 0 4px; border: 1px solid transparent; border-radius: 4px; background: transparent; color: inherit; font: inherit; text-align: left; overflow-wrap: anywhere; cursor: text; }
+.task-modal-name button:hover { border-color: var(--border-light); }
+.item-name-input { width: 100%; padding: 0 4px; border: 1px solid var(--primary); border-radius: 4px; color: var(--text-main); font: 500 22px/1.35 var(--font-title); outline: none; }
+.item-drawer-steps { display: inline-flex; gap: 4px; }
+.item-drawer-steps button { display: inline-flex; padding: 6px; border: 1px solid var(--border-light); border-radius: 4px; background: #fff; color: var(--text-main); cursor: pointer; }
+.item-drawer-steps button:hover { background: var(--bg-hover); }
+.item-drawer-menu { position: relative; }
+.item-drawer-menu .group-menu-panel { right: 0; left: auto; }
+.item-update-composer .comment-upload-button { padding: 6px; border: 0; background: transparent; color: var(--text-muted); cursor: pointer; }
+.item-update-composer .comment-upload-button:hover { background: var(--bg-hover); color: var(--text-main); }
+.board-quick-create-row input { width: 100%; max-width: 420px; }
